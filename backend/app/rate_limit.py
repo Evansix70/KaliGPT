@@ -1,0 +1,118 @@
+"""In-memory sliding-window rate limiting (per client IP + hashed API key).
+
+Protects expensive endpoints (/chat, /chat/stream, /scan) from abuse and
+credential brute-forcing. State is per process; for multi-worker deployments
+replace the store with a shared backend (e.g. Redis).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from collections import deque
+from typing import Deque, Dict, Tuple
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+class SlidingWindowLimiter:
+    def __init__(self, max_requests: int, window_seconds: float = 60.0) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = float(window_seconds)
+        self._hits: Dict[str, Deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> Tuple[bool, float]:
+        """Return (allowed, retry_after_seconds)."""
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            if len(hits) >= self.max_requests:
+                retry_after = max(1.0, hits[0] + self.window_seconds - now)
+                return False, retry_after
+            hits.append(now)
+            # Bound memory: drop stale keys periodically.
+            if len(self._hits) > 2000:
+                for k in list(self._hits):
+                    dq = self._hits[k]
+                    while dq and dq[0] <= cutoff:
+                        dq.popleft()
+                    if not dq:
+                        del self._hits[k]
+            return True, 0.0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+def _client_key(scope: Scope) -> str:
+    client = scope.get("client")
+    ip = client[0] if client and len(client) > 0 else "unknown"
+    api_key_hash = ""
+    for name, value in scope.get("headers", []):
+        if name.lower() == b"x-api-key":
+            api_key_hash = hashlib.sha256(value).hexdigest()[:16]
+            break
+    return f"{ip}:{api_key_hash}"
+
+
+class RateLimitMiddleware:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        enabled: bool = True,
+        general: int = 120,
+        chat: int = 30,
+        scan: int = 10,
+        window_seconds: float = 60.0,
+    ) -> None:
+        self.app = app
+        self.enabled = enabled
+        self.window_seconds = window_seconds
+        self.limiters = {
+            "general": SlidingWindowLimiter(general, window_seconds),
+            "chat": SlidingWindowLimiter(chat, window_seconds),
+            "scan": SlidingWindowLimiter(scan, window_seconds),
+        }
+
+    def _bucket(self, path: str) -> str:
+        if path.startswith("/api/v1/chat"):
+            return "chat"
+        if path == "/api/v1/scan":
+            return "scan"
+        return "general"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.enabled:
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path == "/health":
+            await self.app(scope, receive, send)
+            return
+
+        limiter = self.limiters[self._bucket(path)]
+        allowed, retry_after = limiter.allow(_client_key(scope))
+        if allowed:
+            await self.app(scope, receive, send)
+            return
+
+        retry_int = max(1, int(retry_after + 0.999))
+        body = json.dumps({"detail": "Rate limit exceeded. Try again later."}).encode()
+        await send({
+            "type": "http.response.start",
+            "status": 429,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"retry-after", str(retry_int).encode()),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})

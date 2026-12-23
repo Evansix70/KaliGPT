@@ -64,7 +64,11 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     }
 
     fun persist() {
-        repo.saveChatHistory(messages.filter { it.role == "user" || it.role == "assistant" }.map { ChatMessageDto(it.role, it.content) })
+        try {
+            repo.saveChatHistory(messages.filter { it.role == "user" || it.role == "assistant" }.map { ChatMessageDto(it.role, it.content) })
+        } catch (_: Exception) {
+            status = "Warning: encrypted chat history could not be saved."
+        }
     }
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content) {

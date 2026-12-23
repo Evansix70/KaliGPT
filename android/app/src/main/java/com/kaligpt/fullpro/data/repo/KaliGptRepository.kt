@@ -13,7 +13,11 @@ import com.kaligpt.fullpro.data.model.ReportDto
 import com.kaligpt.fullpro.data.model.ScanRequestDto
 import com.kaligpt.fullpro.data.model.ScanResponseDto
 import com.kaligpt.fullpro.data.settings.AppSettings
+import com.kaligpt.fullpro.data.settings.PrefStore
+import com.kaligpt.fullpro.data.settings.SecurePrefs
+import com.kaligpt.fullpro.data.settings.SecureStorageException
 import com.kaligpt.fullpro.data.settings.SettingsStore
+import com.kaligpt.fullpro.util.EndpointPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -28,22 +32,66 @@ import java.io.BufferedReader
 class KaliGptRepository(private val context: Context) {
     private val store = SettingsStore.get(context)
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    private val historyPrefs = context.getSharedPreferences("kaligpt_history", Context.MODE_PRIVATE)
+    private var historyStore: PrefStore? = null
+    private var historyError: String? = null
+
+    /** Non-null when encrypted storage is unavailable; no secrets are stored in plaintext. */
+    val storageError: String? get() = store.storageError ?: historyError
 
     fun loadSettings(): AppSettings = store.load()
-    fun saveSettings(settings: AppSettings) { store.save(settings); ApiClient.invalidate() }
+
+    @Throws(SecureStorageException::class, IllegalArgumentException::class)
+    fun saveSettings(settings: AppSettings) {
+        val validUrl = EndpointPolicy.validate(settings.backendUrl).getOrThrow()
+        store.save(settings.copy(backendUrl = validUrl.trimEnd('/')))
+        ApiClient.invalidate()
+    }
+
+    private fun history(): PrefStore? {
+        historyStore?.let { return it }
+        return try {
+            val opened = SecurePrefs.open(context, SecurePrefs.HISTORY_NAME)
+            SecurePrefs.migrateLegacy(
+                context,
+                opened,
+                SecurePrefs.LEGACY_HISTORY_NAME,
+                listOf(KEY_CHAT)
+            )
+            historyStore = opened
+            historyError = null
+            opened
+        } catch (e: SecureStorageException) {
+            historyError = e.message
+            null
+        }
+    }
 
     fun loadChatHistory(): List<ChatMessageDto> {
-        val raw = historyPrefs.getString(KEY_CHAT, null) ?: return emptyList()
-        return try { json.decodeFromString<List<ChatMessageDto>>(raw) } catch (_: Exception) { emptyList() }
+        val raw = history()?.getString(KEY_CHAT, null) ?: return emptyList()
+        return decodeHistory(raw)
     }
 
     fun saveChatHistory(messages: List<ChatMessageDto>) {
-        val trimmed = if (messages.size > 60) messages.takeLast(60) else messages
-        historyPrefs.edit().putString(KEY_CHAT, json.encodeToString(trimmed)).apply()
+        val p = history() ?: return
+        try {
+            p.putString(KEY_CHAT, encodeHistory(messages))
+            p.apply()
+            historyError = null
+        } catch (e: Exception) {
+            historyError = "Could not save encrypted chat history: ${e.message}"
+        }
     }
 
-    fun clearChatHistory() { historyPrefs.edit().remove(KEY_CHAT).apply() }
+    fun clearChatHistory() {
+        val p = history() ?: return
+        try {
+            p.remove(KEY_CHAT)
+            p.apply()
+            historyError = null
+        } catch (e: Exception) {
+            historyError = "Could not clear encrypted chat history: ${e.message}"
+        }
+    }
 
     suspend fun health(settings: AppSettings): Result<HealthResponseDto> = withContext(Dispatchers.IO) {
         try { Result.success(ApiClient.get(settings).health()) } catch (e: Exception) { Result.failure(e) }
@@ -129,5 +177,20 @@ class KaliGptRepository(private val context: Context) {
 
     companion object {
         private const val KEY_CHAT = "chat_history"
+        private const val MAX_HISTORY = 60
+        private val HISTORY_JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+        fun trimHistory(messages: List<ChatMessageDto>): List<ChatMessageDto> =
+            if (messages.size > MAX_HISTORY) messages.takeLast(MAX_HISTORY) else messages
+
+        fun encodeHistory(messages: List<ChatMessageDto>): String =
+            HISTORY_JSON.encodeToString(trimHistory(messages))
+
+        fun decodeHistory(raw: String): List<ChatMessageDto> =
+            try {
+                HISTORY_JSON.decodeFromString<List<ChatMessageDto>>(raw)
+            } catch (_: Exception) {
+                emptyList()
+            }
     }
 }

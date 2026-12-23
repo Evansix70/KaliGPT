@@ -21,4 +21,6 @@ services:
       - key: OPENROUTER_API_KEY
         sync: false
       - key: CORS_ORIGINS
-        value: "*"
+        value: ""
+      - key: RATE_LIMIT_ENABLED
+        value: "true"

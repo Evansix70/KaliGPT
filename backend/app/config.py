@@ -19,7 +19,13 @@ class Settings:
     app_env: str = field(default_factory=lambda: _get("APP_ENV", "development"))
     app_api_key: str = field(default_factory=lambda: _get("APP_API_KEY", ""))
 
-    cors_origins: str = field(default_factory=lambda: _get("CORS_ORIGINS", "*"))
+    cors_origins: str = field(default_factory=lambda: _get("CORS_ORIGINS", ""))
+
+    rate_limit_enabled: bool = field(default_factory=lambda: _get("RATE_LIMIT_ENABLED", "true").lower() not in ("0", "false", "no"))
+    rate_limit_general: int = field(default_factory=lambda: int(_get("RATE_LIMIT_GENERAL", "120")))
+    rate_limit_chat: int = field(default_factory=lambda: int(_get("RATE_LIMIT_CHAT", "30")))
+    rate_limit_scan: int = field(default_factory=lambda: int(_get("RATE_LIMIT_SCAN", "10")))
+    rate_limit_window_seconds: float = field(default_factory=lambda: float(_get("RATE_LIMIT_WINDOW_SECONDS", "60")))
 
     openai_api_key: str = field(default_factory=lambda: _get("OPENAI_API_KEY", ""))
     openrouter_api_key: str = field(default_factory=lambda: _get("OPENROUTER_API_KEY", ""))
@@ -33,9 +39,10 @@ class Settings:
     reports_file: str = field(default_factory=lambda: _get("REPORTS_FILE", "data/reports.json"))
 
     def cors_origin_list(self) -> List[str]:
-        if self.cors_origins.strip() == "*":
-            return ["*"]
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        raw = self.cors_origins.strip()
+        if not raw:
+            return []  # No browser origins allowed by default (native Android client needs no CORS).
+        return [o.strip() for o in raw.split(",") if o.strip()]
 
 
 settings = Settings()
