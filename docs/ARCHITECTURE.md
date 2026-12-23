@@ -131,16 +131,16 @@ Authorized, non-intrusive checks only:
 
 ## 6. Incremental delivery plan
 
-1. **(this step)** Architecture + folder structure + working backend skeleton + tests.  ✅
-2. Backend: AI chat endpoint (OpenAI/OpenRouter) with mocked tests.
-3. Backend: code analyzer + tests.
-4. Backend: authorized web scanner + tests.
-5. Backend: reports store + endpoints + tests.
-6. Android: project scaffold, theme, navigation, settings (encrypted key storage).
-7. Android: chat screen wired to backend.
-8. Android: analyzer + scanner + reports screens.
-9. Android: Termux integration with explicit approval flow.
-10. CI: Android APK build workflow + backend CI.
+1. Architecture + folder structure + working backend skeleton + tests.  ✅
+2. Backend: AI chat endpoint (OpenAI/OpenRouter) with mocked tests.  ✅
+3. Backend: code analyzer + tests.  ✅
+4. Backend: authorized web scanner + tests.  ✅
+5. Backend: reports store + endpoints + tests.  ✅
+6. Android: project scaffold, theme, navigation, settings (encrypted key storage).  ✅
+7. Android: chat screen wired to backend.  ✅
+8. Android: analyzer + scanner + reports screens.  ✅
+9. Android: Termux integration with explicit approval flow.  ✅
+10. CI: Android APK build workflow + backend CI.  ✅
 
 ## 7. Non-goals (explicit)
 
