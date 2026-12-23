@@ -1,0 +1,41 @@
+package com.kaligpt.fullpro.data.api
+
+import com.kaligpt.fullpro.data.model.AnalyzeRequestDto
+import com.kaligpt.fullpro.data.model.AnalyzeResponseDto
+import com.kaligpt.fullpro.data.model.ChatRequestDto
+import com.kaligpt.fullpro.data.model.ChatResponseDto
+import com.kaligpt.fullpro.data.model.ConfigResponseDto
+import com.kaligpt.fullpro.data.model.HealthResponseDto
+import com.kaligpt.fullpro.data.model.ReportListResponseDto
+import com.kaligpt.fullpro.data.model.ScanRequestDto
+import com.kaligpt.fullpro.data.model.ScanResponseDto
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.Streaming
+
+interface KaliGptApi {
+    @GET("health")
+    suspend fun health(): HealthResponseDto
+
+    @GET("api/v1/config")
+    suspend fun config(): ConfigResponseDto
+
+    @POST("api/v1/chat")
+    suspend fun chat(@Body body: ChatRequestDto): ChatResponseDto
+
+    @Streaming
+    @POST("api/v1/chat/stream")
+    suspend fun chatStream(@Body body: ChatRequestDto): Response<ResponseBody>
+
+    @POST("api/v1/analyze")
+    suspend fun analyze(@Body body: AnalyzeRequestDto): AnalyzeResponseDto
+
+    @POST("api/v1/scan")
+    suspend fun scan(@Body body: ScanRequestDto): ScanResponseDto
+
+    @GET("api/v1/reports")
+    suspend fun reports(): ReportListResponseDto
+}

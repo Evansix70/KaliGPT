@@ -1,0 +1,35 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.env
+backend/data/*.json
+backend/data/*.tmp
+.pytest_cache/
+
+# Android
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+*.iml
+*.keystore
+*.jks
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets and credentials
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
+service-account*.json
+
+# Python environments
+.venv/
+venv/
+*.log

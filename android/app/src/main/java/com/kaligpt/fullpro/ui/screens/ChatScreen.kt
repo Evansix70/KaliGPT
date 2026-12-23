@@ -1,0 +1,151 @@
+package com.kaligpt.fullpro.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.kaligpt.fullpro.data.model.ChatMessageDto
+import com.kaligpt.fullpro.data.repo.KaliGptRepository
+import com.kaligpt.fullpro.ui.theme.AccentGreen
+import com.kaligpt.fullpro.ui.theme.AccentOrange
+import com.kaligpt.fullpro.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+
+data class UiMessage(val role: String, val content: String)
+
+@Composable
+fun ChatScreen(onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val repo = remember { KaliGptRepository(context) }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val settings = remember { repo.loadSettings() }
+    var lang by remember { mutableStateOf(settings.language) }
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Provider: ${settings.provider} • Model: ${settings.model}") }
+    val messages = remember {
+        val loaded = repo.loadChatHistory().map { UiMessage(it.role, it.content) }
+        mutableStateListOf<UiMessage>().apply {
+            if (loaded.isEmpty()) {
+                add(UiMessage("assistant", "Përshëndetje! I am KaliGPT FULL PRO (defensive mode). Ask about secure coding, authorized security checks, or code analysis. / Më pyet për siguri kibernetike mbrojtëse."))
+            } else addAll(loaded)
+        }
+    }
+
+    fun persist() {
+        repo.saveChatHistory(messages.filter { it.role == "user" || it.role == "assistant" }.map { ChatMessageDto(it.role, it.content) })
+    }
+
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("KaliGPT FULL PRO", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
+                Text("Defensive AI • ${settings.provider}/${settings.model}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            IconButton(onClick = {
+                messages.clear()
+                messages.add(UiMessage("assistant", "Chat history cleared. / Historiku u pastrua."))
+                repo.clearChatHistory()
+            }) { Icon(Icons.Filled.Delete, contentDescription = "Clear", tint = TextSecondary) }
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = AccentGreen) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(onClick = { lang = "en" }, label = { Text("EN") }, leadingIcon = { if (lang == "en") Text("•", color = AccentGreen) })
+            AssistChip(onClick = { lang = "sq" }, label = { Text("SQ") }, leadingIcon = { if (lang == "sq") Text("•", color = AccentGreen) })
+            Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.padding(top = 10.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(messages) { _, msg ->
+                val isUser = msg.role == "user"
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+                    Text(if (isUser) "You" else "KaliGPT", color = if (isUser) AccentOrange else AccentGreen, style = MaterialTheme.typography.labelMedium)
+                    Text(msg.content, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text(if (lang == "sq") "Shkruaj pyetjen..." else "Ask in English or Shqip...") },
+                maxLines = 4,
+                enabled = !busy
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(enabled = !busy, onClick = {
+                val text = input.trim()
+                if (text.isEmpty()) return@IconButton
+                input = ""
+                messages.add(UiMessage("user", text))
+                messages.add(UiMessage("assistant", ""))
+                val assistantIndex = messages.lastIndex
+                busy = true
+                status = "Connecting..."
+                scope.launch {
+                    val history = messages.filter { it.content.isNotBlank() }.takeLast(20).map { ChatMessageDto(it.role, it.content) }
+                    val s = repo.loadSettings()
+                    val useStream = s.streamResponses
+                    val result = if (useStream) {
+                        var acc = ""
+                        repo.chatStream(s, history, lang) { delta ->
+                            acc += delta
+                            messages[assistantIndex] = UiMessage("assistant", acc)
+                        }.map { acc }
+                    } else {
+                        repo.chat(s, history, lang).map { it.reply }
+                    }
+                    result.onSuccess { reply ->
+                        if (reply.isNotBlank()) messages[assistantIndex] = UiMessage("assistant", reply)
+                        status = "OK • ${s.provider}/${s.model}"
+                        persist()
+                    }.onFailure { e ->
+                        val msg = e.message ?: "Connection error"
+                        messages[assistantIndex] = UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).")
+                        status = "Error"
+                    }
+                    busy = false
+                }
+            }) {
+                Icon(Icons.Filled.Send, contentDescription = "Send", tint = AccentOrange)
+            }
+        }
+    }
+}

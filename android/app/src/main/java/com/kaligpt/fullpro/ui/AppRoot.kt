@@ -1,0 +1,97 @@
+package com.kaligpt.fullpro.ui
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.kaligpt.fullpro.ui.screens.AnalyzerScreen
+import com.kaligpt.fullpro.ui.screens.ChatScreen
+import com.kaligpt.fullpro.ui.screens.ReportsScreen
+import com.kaligpt.fullpro.ui.screens.ScannerScreen
+import com.kaligpt.fullpro.ui.screens.SettingsScreen
+import com.kaligpt.fullpro.ui.screens.TermuxScreen
+import com.kaligpt.fullpro.ui.theme.AccentGreen
+import com.kaligpt.fullpro.ui.theme.AccentOrange
+import com.kaligpt.fullpro.ui.theme.BgSecondary
+import com.kaligpt.fullpro.ui.theme.TextSecondary
+
+sealed class Dest(val route: String, val label: String, val icon: ImageVector) {
+    data object Chat : Dest("chat", "Chat", Icons.AutoMirrored.Filled.Chat)
+    data object Analyzer : Dest("analyzer", "Analyzer", Icons.Filled.Code)
+    data object Scanner : Dest("scanner", "Scanner", Icons.Filled.BugReport)
+    data object Termux : Dest("termux", "Termux", Icons.Filled.Terminal)
+    data object Reports : Dest("reports", "Reports", Icons.Filled.History)
+    data object Settings : Dest("settings", "Settings", Icons.Filled.Settings)
+}
+
+private val bottomItems = listOf(Dest.Chat, Dest.Analyzer, Dest.Scanner, Dest.Termux, Dest.Reports)
+
+@Composable
+fun KaliGptRoot() {
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+
+    Scaffold(
+        containerColor = com.kaligpt.fullpro.ui.theme.BgPrimary,
+        bottomBar = {
+            NavigationBar(containerColor = BgSecondary) {
+                bottomItems.forEach { dest ->
+                    val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(dest.route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(dest.icon, contentDescription = dest.label) },
+                        label = { Text(dest.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentOrange,
+                            selectedTextColor = AccentOrange,
+                            indicatorColor = com.kaligpt.fullpro.ui.theme.BgTertiary,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        )
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = Dest.Chat.route,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(Dest.Chat.route) { ChatScreen(onOpenSettings = { navController.navigate(Dest.Settings.route) }) }
+            composable(Dest.Analyzer.route) { AnalyzerScreen() }
+            composable(Dest.Scanner.route) { ScannerScreen() }
+            composable(Dest.Termux.route) { TermuxScreen() }
+            composable(Dest.Reports.route) { ReportsScreen() }
+            composable(Dest.Settings.route) { SettingsScreen(onBack = { navController.popBackStack() }) }
+        }
+    }
+}

@@ -1,0 +1,149 @@
+# KaliGPT FULL PRO — Architecture
+
+## 1. Goals
+
+KaliGPT FULL PRO is a **defensive** cybersecurity AI assistant for Android. It helps users learn, analyze code, and perform **authorized** security checks on websites they own or have permission to test. It does **not** provide exploit automation, intrusion tooling, or root-only features.
+
+## 2. High-level architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      Android App (Kotlin)                   │
+│  Jetpack Compose UI  •  EncryptedSharedPreferences         │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌───────────────┐  │
+│  │ AI Chat  │ │ Analyzer │ │ Scanner  │ │ Reports/Hist. │  │
+│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └──────┬────────┘  │
+│       │            │            │               │            │
+│  ┌────▼────────────▼────────────▼───────────────▼────────┐  │
+│  │              Repository / API Client (Retrofit)        │  │
+│  └──────────────────────────┬─────────────────────────────┘  │
+│                             │ HTTPS                          │
+│  ┌──────────────────────────▼─────────────────────────────┐  │
+│  │        Termux Integration (Intent, user-approved)      │  │
+│  │   RUN_COMMAND intent -> shows command -> user confirms │  │
+│  └────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+                              │
+                              │ HTTPS (Bearer API key)
+                              ▼
+┌─────────────────────────────────────────────────────────────┐
+│                 FastAPI Backend (Python, Render)            │
+│  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌──────────────────┐  │
+│  │ /chat   │ │/analyze │ │ /scan   │ │ /reports /health │  │
+│  └────┬────┘ └────┬────┘ └────┬────┘ └────────┬─────────┘  │
+│       │           │           │               │             │
+│  ┌────▼───────────▼───────────▼───────────────▼─────────┐  │
+│  │                    Services Layer                      │  │
+│  │  ai_provider.py  analyzer.py  scanner.py  report_store │  │
+│  └────┬──────────────────────────────────────────────────┘  │
+│       │                                                     │
+│  ┌────▼──────────────────────────────────────────────────┐  │
+│  │  OpenAI API  /  OpenRouter API  (configurable model)  │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## 3. Components
+
+### 3.1 Android app (`android/`)
+- **Language/UI**: Kotlin + Jetpack Compose, Material 3 dark theme.
+- **Theme**: Professional dark cybersecurity look (background #0D1117 / #121212, orange #FF9800, green #00E676 accents).
+- **Min SDK**: 26 (Android 8.0) — broad device support, no root.
+- **Architecture**: Single-activity, Compose Navigation, MVVM (ViewModel + Repository).
+- **Networking**: Retrofit + OkHttp + Kotlinx Serialization.
+- **Secure storage**: `EncryptedSharedPreferences` (Jetpack Security) for API keys and backend URL.
+- **Screens**:
+  1. **Chat** — bilingual (AL/EN) AI chat, message history, model/provider selector.
+  2. **Code Analyzer** — paste/upload code (PHP/Python/JS/HTML/CSS), get findings.
+  3. **Web Scanner** — authorized security checks (user must confirm ownership/permission).
+  4. **Termux** — build a command suggestion, **preview it**, require explicit approval toggle + confirm before sending `RUN_COMMAND` intent to Termux.
+  5. **Reports/History** — list of past scans/analyses, detail view, export/share.
+  6. **Settings** — backend URL, provider, model, API keys (stored encrypted), language.
+
+### 3.2 Termux integration (no root, explicit approval)
+- Uses Termux `RUN_COMMAND` intent (`com.termux.RUN_COMMAND`) documented by Termux.
+- **Safety flow (mandatory):**
+  1. User types or AI suggests a command — shown in a read-only preview box.
+  2. User must check "I understand and approve running this command".
+  3. User presses "Run in Termux" — only then is the intent dispatched.
+  4. App logs the approval + command in local history.
+- The app **never** executes commands itself; it only hands them to Termux after approval.
+- Compatible with NetHunter Rootless (which runs inside Termux) — no root APIs used.
+
+### 3.3 Backend (`backend/`)
+- **Framework**: FastAPI (Python 3.11+).
+- **Deploy**: Render via `render.yaml` (or any ASGI host). Uses `PORT` env var.
+- **Auth**: Optional `X-API-Key` header checked against `APP_API_KEY` env (protects your backend). AI provider keys are read from server env, never from client.
+- **Endpoints**:
+  - `GET /health` — health check.
+  - `POST /api/v1/chat` — chat completion (messages, language, provider, model).
+  - `POST /api/v1/analyze` — static code analysis (language, code) -> findings.
+  - `POST /api/v1/scan` — authorized web security checks (url, authorized=true).
+  - `GET /api/v1/reports` — list reports.
+  - `GET /api/v1/reports/{id}` — report detail.
+- **AI provider layer** (`services/ai_provider.py`):
+  - Supports `openai` and `openrouter` providers.
+  - Default model: `openrouter/free`.
+  - OpenRouter calls use `https://openrouter.ai/api/v1` with required headers.
+  - OpenAI calls use official `openai` SDK.
+  - System prompt enforces defensive-only, bilingual (AL/EN) behavior.
+
+### 3.4 Code analyzer (`services/analyzer.py`)
+Static, rule-based checks (defensive) for PHP, Python, JavaScript, HTML, CSS:
+- Dangerous functions/sinks (e.g., `eval`, `exec`, `system`, `innerHTML`, SQL string concat).
+- Hardcoded secrets patterns.
+- Insecure config hints (debug on, weak crypto hints).
+- HTML/CSS: inline scripts, missing CSP hints, mixed-content URLs.
+- Returns structured findings: severity, line, rule_id, message, recommendation.
+- **No code execution.**
+
+### 3.5 Web scanner (`services/scanner.py`)
+Authorized, non-intrusive checks only:
+- Requires `authorized: true` and a valid URL; refuses otherwise.
+- Fetches the page (HEAD/GET with timeout) and inspects:
+  - Security headers (CSP, X-Frame-Options, X-Content-Type-Options, HSTS, Referrer-Policy, Permissions-Policy).
+  - Cookie flags (Secure, HttpOnly, SameSite).
+  - Basic TLS/HTTPS usage.
+  - Server/version header disclosure.
+  - `robots.txt` / basic info exposure hints.
+- Returns a report with score, findings, and recommendations.
+- **No exploitation, no brute force, no port scanning, no vulnerability exploitation.**
+
+### 3.6 Reports & history
+- Backend: in-memory store with optional JSON file persistence (`data/reports.json`) for simple deployments. Each scan/analysis produces a report with id, type, timestamp, summary, findings.
+- Android: caches reports locally (Room or simple JSON store) and can also fetch from backend.
+
+## 4. Security model
+
+| Concern | Mitigation |
+|---|---|
+| API keys leakage | Server env vars; Android EncryptedSharedPreferences; never logged |
+| Unauthorized scanning | `authorized` flag required + UI confirmation; defensive checks only |
+| Command execution | No direct exec; Termux intent only after explicit user approval |
+| Root requirement | None. All features work on non-rooted devices |
+| Prompt abuse | System prompt constrains to defensive/bilingual; refuses harmful requests |
+| Transport | HTTPS in production; cleartext allowed only for local dev |
+
+## 5. Build & CI
+
+- `.github/workflows/android-build.yml`: builds debug APK with Gradle on `ubuntu-latest`, uploads artifact.
+- `.github/workflows/backend-ci.yml`: installs deps and runs `pytest`.
+
+## 6. Incremental delivery plan
+
+1. **(this step)** Architecture + folder structure + working backend skeleton + tests.  ✅
+2. Backend: AI chat endpoint (OpenAI/OpenRouter) with mocked tests.
+3. Backend: code analyzer + tests.
+4. Backend: authorized web scanner + tests.
+5. Backend: reports store + endpoints + tests.
+6. Android: project scaffold, theme, navigation, settings (encrypted key storage).
+7. Android: chat screen wired to backend.
+8. Android: analyzer + scanner + reports screens.
+9. Android: Termux integration with explicit approval flow.
+10. CI: Android APK build workflow + backend CI.
+
+## 7. Non-goals (explicit)
+
+- No root-only features.
+- No exploit development, malware, credential harvesting, or intrusion automation.
+- No unauthorized scanning or attacks.

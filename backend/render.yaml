@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: kaligpt-full-pro-backend
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: APP_NAME
+        value: KaliGPT FULL PRO
+      - key: APP_ENV
+        value: production
+      - key: APP_API_KEY
+        generateValue: true
+      - key: DEFAULT_PROVIDER
+        value: openrouter
+      - key: DEFAULT_MODEL
+        value: openrouter/free
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: "*"
