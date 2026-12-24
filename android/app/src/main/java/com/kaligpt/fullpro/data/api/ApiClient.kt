@@ -11,6 +11,12 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
 
+/** Last observed quota headers from the backend (informational only). */
+object RateLimitState {
+    @Volatile var remaining: Int? = null
+    @Volatile var resetSeconds: Int? = null
+}
+
 object ApiClient {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -53,7 +59,10 @@ object ApiClient {
             if (apiKey.isNotBlank()) {
                 reqBuilder.header("X-API-Key", apiKey)
             }
-            chain.proceed(reqBuilder.build())
+            val response = chain.proceed(reqBuilder.build())
+            response.header("X-RateLimit-Remaining")?.toIntOrNull()?.let { RateLimitState.remaining = it }
+            response.header("X-RateLimit-Reset")?.toIntOrNull()?.let { RateLimitState.resetSeconds = it }
+            response
         }
         val logging = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC

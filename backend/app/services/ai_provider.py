@@ -1,13 +1,32 @@
 from __future__ import annotations
 
 from typing import AsyncIterator, List, Optional
+import asyncio
 import json
 import re
+
 import httpx
 
 from ..config import settings
 from ..models import ChatMessage
-
+from .ai_errors import (
+    AiError,
+    ContextTooLong,
+    InvalidModel,
+    ProviderKeyMissing,
+    UnsupportedProvider,
+    UpstreamRateLimit,
+    UpstreamTimeout,
+    classify_http_status,
+    redact_secrets,
+)
+from .model_catalog import (
+    PROVIDER_DEFAULT_MODELS,
+    STATIC_MODELS,
+    api_key_for,
+    model_info,
+    provider_catalogs,
+)
 
 DEFENSIVE_SYSTEM_PROMPT = {
     "en": (
@@ -26,79 +45,99 @@ DEFENSIVE_SYSTEM_PROMPT = {
     ),
 }
 
-KNOWN_MODELS = {
-    "openrouter": [
-        "openrouter/free",
-        "meta-llama/llama-3.1-8b-instruct:free",
-        "google/gemma-2-9b-it:free",
-        "mistralai/mistral-7b-instruct:free",
-        "openai/gpt-4o-mini",
-    ],
-    "openai": [
-        "gpt-4o-mini",
-        "gpt-4.1-mini",
-        "gpt-4o",
-    ],
-}
+# Kept for backwards compatibility with existing imports/tests.
+KNOWN_MODELS = {p: [m.id for m in models] for p, models in STATIC_MODELS.items()}
+provider_catalog = provider_catalogs
 
-
-def provider_catalog() -> list[dict]:
-    return [
-        {
-            "id": "openrouter",
-            "name": "OpenRouter",
-            "configured": bool(settings.openrouter_api_key),
-            "default_model": settings.default_model if settings.default_provider == "openrouter" else "openrouter/free",
-            "models": KNOWN_MODELS["openrouter"],
-        },
-        {
-            "id": "openai",
-            "name": "OpenAI",
-            "configured": bool(settings.openai_api_key),
-            "default_model": "gpt-4o-mini",
-            "models": KNOWN_MODELS["openai"],
-        },
-    ]
+MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+MAX_CONTEXT_CHARS = 60000
 
 
 def _system_for(language: str) -> str:
     return DEFENSIVE_SYSTEM_PROMPT.get(language, DEFENSIVE_SYSTEM_PROMPT["en"])
 
 
-def _normalize_messages(messages: List[ChatMessage], language: str) -> list[dict]:
-    # Ensure a single system prompt at front; keep user/assistant history.
-    out = [{"role": "system", "content": _system_for(language)}]
-    for m in messages:
-        if m.role == "system":
-            # ignore client-supplied system prompts to enforce safety
-            continue
-        out.append({"role": m.role, "content": m.content})
-    return out
-
-
-MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
-PROVIDER_DEFAULT_MODELS = {"openrouter": "openrouter/free", "openai": "gpt-4o-mini"}
-
-
 def resolve_provider_model(provider: Optional[str], model: Optional[str]) -> tuple[str, str]:
     """Validate and normalize provider/model before calling any upstream API."""
-    provider = (provider or settings.default_provider or "openrouter").lower().strip()
-    if provider not in PROVIDER_DEFAULT_MODELS:
-        raise ValueError(f"Unsupported provider: {provider}. Use 'openai' or 'openrouter'.")
+    name = (provider or settings.default_provider or "openrouter").lower().strip()
+    if name not in PROVIDER_DEFAULT_MODELS:
+        raise UnsupportedProvider(f"Unsupported provider: {name}. Use 'openai' or 'openrouter'.")
     raw_model = str(model or "").strip()
     if not raw_model:
         # Use the configured global default only when it belongs to the selected provider.
         raw_model = (
             settings.default_model
-            if provider == settings.default_provider
-            else PROVIDER_DEFAULT_MODELS[provider]
+            if name == settings.default_provider
+            else PROVIDER_DEFAULT_MODELS[name]
         )
     if not MODEL_PATTERN.match(raw_model):
-        raise ValueError("Invalid model name: only letters, digits, '.', '_', ':', '/' and '-' (max 120 chars) are allowed.")
-    return provider, raw_model
+        raise InvalidModel("Invalid model name: only letters, digits, '.', '_', ':', '/' and '-' (max 120 chars) are allowed.")
+    return name, raw_model
 
 
 _resolve = resolve_provider_model
+
+
+def _require_key(provider: str) -> str:
+    key = api_key_for(provider)
+    if not key:
+        env = "OPENAI_API_KEY" if provider == "openai" else "OPENROUTER_API_KEY"
+        raise ProviderKeyMissing(f"{env} is not configured on the server. Add it in the backend environment and retry.")
+    return key
+
+
+def _clamp_max_tokens(provider: str, model: str, max_tokens: int) -> int:
+    info = model_info(provider, model)
+    cap = min(4096, info.max_tokens) if info else 4096
+    return max(64, min(int(max_tokens), cap))
+
+
+def _normalize_messages(messages: List[ChatMessage], language: str) -> list[dict]:
+    """Enforce a single server-side system prompt and bound total context size."""
+    system = {"role": "system", "content": _system_for(language)}
+    convo: list[dict] = []
+    for m in messages:
+        if m.role == "system":
+            # ignore client-supplied system prompts to enforce safety
+            continue
+        if len(m.content) > 20000:
+            raise ContextTooLong("A single message exceeds the 20,000 character limit.")
+        convo.append({"role": m.role, "content": m.content})
+
+    # Trim oldest turns first while keeping the most recent message intact.
+    budget = MAX_CONTEXT_CHARS - len(system["content"])
+    total = sum(len(m["content"]) for m in convo)
+    while total > budget and len(convo) > 1:
+        removed = convo.pop(0)
+        total -= len(removed["content"])
+    if total > budget:
+        raise ContextTooLong(
+            f"Conversation context exceeds the {MAX_CONTEXT_CHARS:,} character limit. Clear chat history and retry."
+        )
+    return [system] + convo
+
+
+def _openrouter_headers(api_key: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": settings.openrouter_site_url,
+        "X-Title": settings.openrouter_app_name,
+    }
+
+
+def _check_upstream(status_code: int, body: bytes | str, retry_after: Optional[str] = None) -> None:
+    if status_code >= 400:
+        text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else body
+        raise classify_http_status(status_code, text, retry_after=retry_after)
+
+
+def _translate_exception(e: Exception) -> AiError:
+    if isinstance(e, AiError):
+        return e
+    if isinstance(e, (httpx.TimeoutException, asyncio.TimeoutError)):
+        return UpstreamTimeout("AI provider timed out. Try again.")
+    return AiError(f"AI provider request failed: {redact_secrets(type(e).__name__)}")
 
 
 async def chat_completion(
@@ -110,12 +149,12 @@ async def chat_completion(
     temperature: float = 0.2,
     max_tokens: int = 1024,
 ) -> dict:
-    provider, model = _resolve(provider, model)
+    provider, model = resolve_provider_model(provider, model)
     normalized = _normalize_messages(messages, language)
-
+    tokens = _clamp_max_tokens(provider, model, max_tokens)
     if provider == "openai":
-        return await _chat_openai(normalized, model=model, temperature=temperature, max_tokens=max_tokens)
-    return await _chat_openrouter(normalized, model=model, temperature=temperature, max_tokens=max_tokens)
+        return await _chat_openai(normalized, model=model, temperature=temperature, max_tokens=tokens)
+    return await _chat_openrouter(normalized, model=model, temperature=temperature, max_tokens=tokens)
 
 
 async def chat_completion_stream(
@@ -127,58 +166,60 @@ async def chat_completion_stream(
     temperature: float = 0.2,
     max_tokens: int = 1024,
 ) -> AsyncIterator[str]:
-    provider, model = _resolve(provider, model)
+    provider, model = resolve_provider_model(provider, model)
     normalized = _normalize_messages(messages, language)
+    tokens = _clamp_max_tokens(provider, model, max_tokens)
     if provider == "openai":
-        async for chunk in _stream_openai(normalized, model=model, temperature=temperature, max_tokens=max_tokens):
+        async for chunk in _stream_openai(normalized, model=model, temperature=temperature, max_tokens=tokens):
             yield chunk
     else:
-        async for chunk in _stream_openrouter(normalized, model=model, temperature=temperature, max_tokens=max_tokens):
+        async for chunk in _stream_openrouter(normalized, model=model, temperature=temperature, max_tokens=tokens):
             yield chunk
 
 
 async def _chat_openai(messages: list[dict], *, model: str, temperature: float, max_tokens: int) -> dict:
-    if not settings.openai_api_key:
-        raise RuntimeError("OPENAI_API_KEY is not configured on the server")
+    key = _require_key("openai")
     try:
         from openai import AsyncOpenAI  # type: ignore
     except Exception as e:
-        raise RuntimeError(
-            "OpenAI SDK is not installed on the server. Install 'openai' package or use the openrouter provider."
-        ) from e
-    async with AsyncOpenAI(api_key=settings.openai_api_key, timeout=60.0) as client:
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        raise AiError("OpenAI SDK is not installed on the server. Install 'openai' or use openrouter.") from e
+    try:
+        async with AsyncOpenAI(api_key=key, timeout=60.0, max_retries=0) as client:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+    except Exception as e:
+        raise _translate_openai_exception(e) from e
     reply = (resp.choices[0].message.content or "").strip()
     return {"reply": reply, "provider": "openai", "model": resp.model or model}
 
 
 async def _chat_openrouter(messages: list[dict], *, model: str, temperature: float, max_tokens: int) -> dict:
-    if not settings.openrouter_api_key:
-        raise RuntimeError("OPENROUTER_API_KEY is not configured on the server")
-    url = "https://openrouter.ai/api/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {settings.openrouter_api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": settings.openrouter_site_url,
-        "X-Title": settings.openrouter_app_name,
-    }
+    key = _require_key("openrouter")
     payload = {
         "model": model,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.post(url, headers=headers, json=payload)
-        if r.status_code >= 400:
-            detail = r.text[:500]
-            raise RuntimeError(f"OpenRouter error {r.status_code}: {detail}")
-        data = r.json()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            r = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=_openrouter_headers(key),
+                json=payload,
+            )
+            _check_upstream(r.status_code, r.text, retry_after=r.headers.get("retry-after"))
+            data = r.json()
+    except AiError:
+        raise
+    except (httpx.TimeoutException, asyncio.TimeoutError) as e:
+        raise UpstreamTimeout("OpenRouter timed out. Try again.") from e
+    except Exception as e:
+        raise _translate_exception(e) from e
     choices = data.get("choices") or []
     reply = ""
     if choices:
@@ -187,20 +228,8 @@ async def _chat_openrouter(messages: list[dict], *, model: str, temperature: flo
     return {"reply": reply, "provider": "openrouter", "model": used_model}
 
 
-def _sse_data(obj: dict) -> str:
-    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
-
-
 async def _stream_openrouter(messages: list[dict], *, model: str, temperature: float, max_tokens: int) -> AsyncIterator[str]:
-    if not settings.openrouter_api_key:
-        raise RuntimeError("OPENROUTER_API_KEY is not configured on the server")
-    url = "https://openrouter.ai/api/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {settings.openrouter_api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": settings.openrouter_site_url,
-        "X-Title": settings.openrouter_app_name,
-    }
+    key = _require_key("openrouter")
     payload = {
         "model": model,
         "messages": messages,
@@ -208,47 +237,95 @@ async def _stream_openrouter(messages: list[dict], *, model: str, temperature: f
         "max_tokens": max_tokens,
         "stream": True,
     }
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        async with client.stream("POST", url, headers=headers, json=payload) as r:
-            if r.status_code >= 400:
-                body = await r.aread()
-                raise RuntimeError(f"OpenRouter error {r.status_code}: {body[:500]!r}")
-            async for line in r.aiter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    evt = json.loads(data)
-                except Exception:
-                    continue
-                choice = (evt.get("choices") or [{}])[0]
-                delta = ((choice.get("delta") or {}).get("content")) or ""
-                if delta:
-                    yield delta
-    return
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            async with client.stream(
+                "POST",
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=_openrouter_headers(key),
+                json=payload,
+            ) as r:
+                if r.status_code >= 400:
+                    body = await r.aread()
+                    _check_upstream(r.status_code, body, retry_after=r.headers.get("retry-after"))
+                async for line in r.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        evt = json.loads(data)
+                    except Exception:
+                        continue
+                    if evt.get("error"):
+                        raise _translate_openrouter_event(evt["error"])
+                    choice = (evt.get("choices") or [{}])[0]
+                    delta = ((choice.get("delta") or {}).get("content")) or ""
+                    if delta:
+                        yield delta
+    except AiError:
+        raise
+    except (httpx.TimeoutException, asyncio.TimeoutError) as e:
+        raise UpstreamTimeout("OpenRouter stream timed out. Try again.") from e
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        raise _translate_exception(e) from e
 
 
 async def _stream_openai(messages: list[dict], *, model: str, temperature: float, max_tokens: int) -> AsyncIterator[str]:
-    if not settings.openai_api_key:
-        raise RuntimeError("OPENAI_API_KEY is not configured on the server")
+    key = _require_key("openai")
     try:
         from openai import AsyncOpenAI  # type: ignore
     except Exception as e:
-        raise RuntimeError("OpenAI SDK is not installed on the server.") from e
-    async with AsyncOpenAI(api_key=settings.openai_api_key, timeout=90.0) as client:
-        stream = await client.chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stream=True,
-        )
-        async for chunk in stream:
-            try:
-                delta = chunk.choices[0].delta.content or ""
-            except Exception:
-                delta = ""
-            if delta:
-                yield delta
+        raise AiError("OpenAI SDK is not installed on the server. Install 'openai' or use openrouter.") from e
+    try:
+        async with AsyncOpenAI(api_key=key, timeout=90.0, max_retries=0) as client:
+            stream = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stream=True,
+            )
+            async for chunk in stream:
+                try:
+                    delta = chunk.choices[0].delta.content or ""
+                except Exception:
+                    delta = ""
+                if delta:
+                    yield delta
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        raise _translate_openai_exception(e) from e
+
+
+def _translate_openai_exception(e: Exception) -> AiError:
+    name = type(e).__name__
+    status = getattr(e, "status_code", None)
+    if status is not None:
+        headers = getattr(e, "response", None)
+        retry_after = None
+        try:
+            retry_after = headers.headers.get("retry-after")
+        except Exception:
+            pass
+        return classify_http_status(int(status), str(e), retry_after=retry_after)
+    if "Timeout" in name or "Timeout" in str(e):
+        return UpstreamTimeout("OpenAI timed out. Try again.")
+    if "RateLimit" in name:
+        return UpstreamRateLimit("OpenAI rate limit reached. Try again later.")
+    return AiError(f"OpenAI request failed: {redact_secrets(str(e) or name)}")
+
+
+def _translate_openrouter_event(err: object) -> AiError:
+    if isinstance(err, dict):
+        code = err.get("code") or err.get("status")
+        text = str(err.get("message") or err)
+        try:
+            return classify_http_status(int(code), text)
+        except (TypeError, ValueError):
+            return AiError(text)
+    return AiError(str(err))

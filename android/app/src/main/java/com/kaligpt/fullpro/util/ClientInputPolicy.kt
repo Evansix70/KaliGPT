@@ -6,7 +6,36 @@ import java.net.URI
  * get clear, immediate feedback instead of raw HTTP 422 JSON errors. */
 object ClientInputPolicy {
     val ANALYZER_LANGUAGES = listOf("php", "python", "javascript", "html", "css")
+    val CHAT_LANGUAGES = listOf("en", "sq")
+    val PROVIDERS = listOf("openrouter", "openai")
     private val SCHEME_PREFIX = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
+    private val MODEL_PATTERN = Regex("^[A-Za-z0-9._:/-]{1,120}$")
+
+    fun normalizeChatLanguage(raw: String): Result<String> = runCatching {
+        val lang = raw.trim().lowercase()
+        if (lang !in CHAT_LANGUAGES) {
+            throw IllegalArgumentException("Unsupported chat language '$lang'. Choose: en, sq.")
+        }
+        lang
+    }
+
+    fun normalizeProvider(raw: String): Result<String> = runCatching {
+        val provider = raw.trim().lowercase()
+        if (provider !in PROVIDERS) {
+            throw IllegalArgumentException("Unsupported provider '$provider'. Choose: ${PROVIDERS.joinToString(", ")}.")
+        }
+        provider
+    }
+
+    /** Blank means "use backend default"; otherwise matches the backend model regex. */
+    fun normalizeModel(raw: String): Result<String> = runCatching {
+        val model = raw.trim()
+        if (model.isEmpty()) return@runCatching ""
+        if (!MODEL_PATTERN.matches(model)) {
+            throw IllegalArgumentException("Invalid model name. Use letters, digits, '.', '_', ':', '/' or '-' (max 120 chars).")
+        }
+        model
+    }
 
     fun normalizeAnalyzerLanguage(raw: String): Result<String> = runCatching {
         val lang = raw.trim().lowercase()

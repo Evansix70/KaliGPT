@@ -3,7 +3,7 @@
 KaliGPT FULL PRO is a defensive cybersecurity AI assistant with:
 - **Android app** (Kotlin + Jetpack Compose, no Root required)
 - **Python FastAPI backend** (deployable on Render)
-- **AI providers**: OpenAI API + OpenRouter API (default: `openrouter/free`)
+- **AI providers**: OpenAI API + OpenRouter API (default: `openrouter/free`), with cached live model discovery
 - **Termux integration** with explicit user approval before any command execution
 - **NetHunter Rootless compatibility** (no root-only features)
 - **Bilingual AI chat**: Albanian and English
@@ -64,6 +64,14 @@ API will be available at `http://localhost:8000` (docs at `/docs`).
 - **No Root required.** The Android app and all features work on non-rooted devices.
 - **Termux commands require explicit user approval** in the app before execution.
 - **API keys are never hardcoded.** Backend reads from environment; Android stores keys using EncryptedSharedPreferences.
+
+## AI integration (F2)
+
+- `GET /api/v1/config` returns providers, `configured` status (key present on server), default model, and the cached model catalog with `context_window`, `is_free`, `supports_streaming`, and `max_tokens`.
+- `GET /api/v1/models?provider=openrouter|openai&refresh=false` returns live model metadata from the provider API, falling back gracefully to the curated static catalog.
+- `POST /api/v1/chat` and `POST /api/v1/chat/stream` validate provider/model, clamp `max_tokens`, bound conversation context, and return structured errors (`error.code`, `error.message`, optional `retry_after`) with secret redaction.
+- Android Settings loads the catalog automatically, marks providers with a server key (`✓`), offers "Backend default", free/paid model chips, and EN/SQ selection. Chat shows the resolved provider/model, supports **Stop** to cancel streaming, and displays rate-limit quota.
+- Manual live smoke test (never run in CI): `cd backend && APP_API_KEY=... OPENROUTER_API_KEY=... .venv/bin/python scripts/smoke_ai.py --run`.
 
 ## Status
 

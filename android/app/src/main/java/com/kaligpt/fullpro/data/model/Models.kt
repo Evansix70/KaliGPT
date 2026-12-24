@@ -29,12 +29,24 @@ data class ChatResponseDto(
 )
 
 @Serializable
+data class ModelInfoDto(
+    val id: String = "",
+    val name: String = "",
+    @SerialName("context_window") val contextWindow: Int? = null,
+    @SerialName("is_free") val isFree: Boolean = false,
+    @SerialName("supports_streaming") val supportsStreaming: Boolean = true,
+    @SerialName("max_tokens") val maxTokens: Int = 4096
+)
+
+@Serializable
 data class ProviderInfoDto(
     val id: String,
     val name: String,
     val configured: Boolean = false,
     @SerialName("default_model") val defaultModel: String = "",
-    val models: List<String> = emptyList()
+    val models: List<String> = emptyList(),
+    @SerialName("model_catalog") val modelCatalog: List<ModelInfoDto> = emptyList(),
+    @SerialName("catalog_source") val catalogSource: String = "static"
 )
 
 @Serializable
@@ -45,6 +57,15 @@ data class ConfigResponseDto(
     @SerialName("default_model") val defaultModel: String = "openrouter/free",
     val providers: List<ProviderInfoDto> = emptyList(),
     @SerialName("backend_auth_required") val backendAuthRequired: Boolean = false
+)
+
+@Serializable
+data class ModelsResponseDto(
+    val provider: String = "",
+    val configured: Boolean = false,
+    @SerialName("default_model") val defaultModel: String = "",
+    val source: String = "static",
+    val models: List<ModelInfoDto> = emptyList()
 )
 
 @Serializable

@@ -65,4 +65,40 @@ class ApiErrorParserTest {
         val e = RuntimeException("""{"detail":"Rate limit exceeded. Try again later."}""")
         assertEquals("Rate limit exceeded. Try again later.", ApiErrorParser.exceptionMessage(e))
     }
+
+    @Test
+    fun parsesStructuredProviderKeyMissing() {
+        val body = """{"error":{"code":"PROVIDER_KEY_MISSING","message":"OPENAI_API_KEY is not configured"}}"""
+        val failure = ApiErrorParser.parse(502, body)
+        assertEquals("PROVIDER_KEY_MISSING", failure.code)
+        assertTrue(failure.message.contains("OPENAI_API_KEY"))
+        assertTrue(failure.message.contains("backend env"))
+    }
+
+    @Test
+    fun parsesUpstreamRateLimitWithRetryAfter() {
+        val body = """{"error":{"code":"UPSTREAM_RATE_LIMIT","message":"slow down","retry_after":12}}"""
+        val failure = ApiErrorParser.parse(429, body, retryAfterSeconds = "12")
+        assertEquals("UPSTREAM_RATE_LIMIT", failure.code)
+        assertEquals(12, failure.retryAfter)
+        assertTrue(failure.message.contains("12 s"))
+    }
+
+    @Test
+    fun redactsSecretsInErrorMessages() {
+        val body = """{"error":{"code":"UPSTREAM_ERROR","message":"bad key sk-abcdefgh123456 or Bearer tokentokentoken"}}"""
+        val failure = ApiErrorParser.parse(502, body)
+        assertTrue(!failure.message.contains("sk-abcdefgh123456"))
+        assertTrue(!failure.message.contains("tokentokentoken"))
+    }
+
+    @Test
+    fun parsesStructuredSseError() {
+        val failure = ApiErrorParser.parseSseError(
+            """{"code":"MODEL_UNAVAILABLE","message":"model not found"}""",
+            type = "model_unavailable"
+        )
+        assertEquals("MODEL_UNAVAILABLE", failure.code)
+        assertTrue(failure.message.contains("Refresh the model catalog"))
+    }
 }

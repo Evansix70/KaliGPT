@@ -81,6 +81,8 @@ def test_chat_stream_error_is_single_line_sse(monkeypatch):
     assert r.status_code == 200
     events = _sse_events(r.text)
     assert len(events) == 1
-    assert events[0]["type"] == "upstream"
-    assert "\n" not in events[0]["error"]
-    assert "Upstream failure second line third line" == events[0]["error"]
+    assert events[0]["type"] == "upstream_error"
+    err = events[0]["error"]
+    assert err["code"] == "UPSTREAM_ERROR"
+    assert "\n" not in err["message"]
+    assert "Upstream failure second line third line" in err["message"]

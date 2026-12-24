@@ -6,6 +6,7 @@ import com.kaligpt.fullpro.data.model.ChatRequestDto
 import com.kaligpt.fullpro.data.model.ChatResponseDto
 import com.kaligpt.fullpro.data.model.ConfigResponseDto
 import com.kaligpt.fullpro.data.model.HealthResponseDto
+import com.kaligpt.fullpro.data.model.ModelsResponseDto
 import com.kaligpt.fullpro.data.model.ReportListResponseDto
 import com.kaligpt.fullpro.data.model.ScanRequestDto
 import com.kaligpt.fullpro.data.model.ScanResponseDto
@@ -14,6 +15,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Query
 import retrofit2.http.Streaming
 
 interface KaliGptApi {
@@ -22,6 +24,12 @@ interface KaliGptApi {
 
     @GET("api/v1/config")
     suspend fun config(): ConfigResponseDto
+
+    @GET("api/v1/models")
+    suspend fun models(
+        @Query("provider") provider: String,
+        @Query("refresh") refresh: Boolean = false
+    ): ModelsResponseDto
 
     @POST("api/v1/chat")
     suspend fun chat(@Body body: ChatRequestDto): ChatResponseDto

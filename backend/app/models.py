@@ -35,12 +35,23 @@ class ChatResponse(BaseModel):
 
 # ---- Config / models ----
 
+class ModelInfo(BaseModel):
+    id: str
+    name: str
+    context_window: Optional[int] = None
+    is_free: bool = False
+    supports_streaming: bool = True
+    max_tokens: int = 4096
+
+
 class ProviderInfo(BaseModel):
     id: str
     name: str
     configured: bool
     default_model: str
     models: List[str]
+    model_catalog: List[ModelInfo] = Field(default_factory=list)
+    catalog_source: str = "static"
 
 
 class ConfigResponse(BaseModel):
@@ -50,6 +61,20 @@ class ConfigResponse(BaseModel):
     default_model: str
     providers: List[ProviderInfo]
     backend_auth_required: bool
+
+
+class ModelsResponse(BaseModel):
+    provider: str
+    configured: bool
+    default_model: str
+    source: str
+    models: List[ModelInfo]
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    retry_after: Optional[int] = None
 
 
 # ---- Code analysis ----
