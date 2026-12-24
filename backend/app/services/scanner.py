@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ipaddress
+import socket
 from typing import List
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 import httpx
 
 from ..models import Finding
@@ -16,6 +18,10 @@ SECURITY_HEADERS = {
     "permissions-policy": ("low", "Missing Permissions-Policy header.", "Set a Permissions-Policy to disable unused browser features."),
 }
 
+ALLOWED_CHECKS = {"headers", "tls", "cookies", "info"}
+BLOCKED_HOSTNAMES = {"localhost", "metadata", "metadata.google.internal", "instance-data"}
+MAX_REDIRECTS = 3
+
 
 def _normalize_url(url: str) -> str:
     p = urlparse(url)
@@ -24,19 +30,70 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+def _host_is_safe(hostname: str) -> bool:
+    """SSRF guard: reject non-public hosts (loopback, RFC1918, link-local,
+    cloud metadata, IPv6 local/reserved). Fail closed on DNS errors."""
+    host = (hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host in BLOCKED_HOSTNAMES or host.endswith(".localhost") or host.endswith(".internal"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        addresses = [ip]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except Exception:
+            return False
+        addresses = []
+        for info in infos:
+            try:
+                addresses.append(ipaddress.ip_address(info[4][0]))
+            except ValueError:
+                return False
+        if not addresses:
+            return False
+    for ip in addresses:
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+            or getattr(ip, "is_site_local", False)
+        ):
+            return False
+    return True
+
+
+def _validate_target(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Only http/https URLs are supported.")
+    if not parsed.netloc or not parsed.hostname:
+        raise ValueError("Invalid URL.")
+    if parsed.username or parsed.password:
+        raise ValueError("Credentials in scan URL are not allowed.")
+    if not _host_is_safe(parsed.hostname):
+        raise ValueError("Blocked target: only public hosts may be scanned (private/loopback/metadata targets are refused).")
+
+
 async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[int, list[Finding], str]:
     if not authorized:
         raise ValueError("Scan refused: authorized=true is required. Only scan targets you own or have explicit permission to test.")
 
     url = _normalize_url(str(url))
+    _validate_target(url)
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("Only http/https URLs are supported.")
-    if not parsed.netloc:
-        raise ValueError("Invalid URL.")
+
+    checks_set = {c.lower().strip() for c in (checks or [])}
+    unknown = checks_set - ALLOWED_CHECKS
+    if unknown:
+        raise ValueError(f"Unknown scan checks: {', '.join(sorted(unknown))}. Allowed: {', '.join(sorted(ALLOWED_CHECKS))}")
 
     findings: List[Finding] = []
-    checks_set = {c.lower().strip() for c in (checks or [])}
 
     # Basic TLS/HTTPS check
     if "tls" in checks_set or "headers" in checks_set:
@@ -62,26 +119,39 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
     final_url = url
     error = None
 
-    # Safe, non-intrusive request
+    # Safe, non-intrusive request with manual, validated redirect handling
     try:
         timeout = httpx.Timeout(10.0, connect=5.0)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers={
             "User-Agent": "KaliGPT-FULL-PRO/1.0 (authorized defensive scan)"
         }) as client:
-            # Prefer HEAD, fall back to GET
-            try:
-                resp = await client.head(url)
-                if resp.status_code >= 405 or resp.status_code == 400:
-                    resp = await client.get(url)
-            except Exception:
-                resp = await client.get(url)
+            current = url
+            for _ in range(MAX_REDIRECTS + 1):
+                _validate_target(current)
+                try:
+                    resp = await client.head(current)
+                    if resp.status_code >= 405 or resp.status_code == 400:
+                        resp = await client.get(current)
+                except Exception:
+                    resp = await client.get(current)
+                location = resp.headers.get("location")
+                if resp.status_code in (301, 302, 303, 307, 308) and location:
+                    nxt = urljoin(current, location)
+                    if urlparse(nxt).scheme not in ("http", "https"):
+                        raise ValueError("Redirect to unsupported scheme blocked.")
+                    current = nxt
+                    continue
+                break
+            else:
+                raise ValueError("Too many redirects.")
             status_code = resp.status_code
             final_url = str(resp.url)
             headers = {k.lower(): v for k, v in resp.headers.items()}
             server_header = headers.get("server")
-            # cookie flags from Set-Cookie headers (httpx combines; also check raw)
             raw_cookies = resp.headers.get_list("set-cookie")
             cookies = raw_cookies or []
+    except ValueError:
+        raise
     except Exception as e:
         error = str(e)[:300]
         findings.append(Finding(
@@ -103,7 +173,6 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
                 ))
         # Info disclosure
         if server_header:
-            # flag if it looks versioned
             if any(ch.isdigit() for ch in server_header):
                 findings.append(Finding(
                     rule_id="WEB-SERVER-VERSION",
@@ -120,18 +189,13 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
                 recommendation="Remove X-Powered-By to reduce fingerprinting.",
             ))
 
-    # Cookie checks
+    # Cookie checks (inspect attribute names, never the cookie value)
     if "cookies" in checks_set and cookies:
         for c in cookies:
-            cl = c.lower()
-            name = c.split("=", 1)[0].strip() if "=" in c else "(unknown)"
-            missing = []
-            if "secure" not in cl:
-                missing.append("Secure")
-            if "httponly" not in cl:
-                missing.append("HttpOnly")
-            if "samesite" not in cl:
-                missing.append("SameSite")
+            parts = c.split(";")
+            name = parts[0].split("=", 1)[0].strip() if "=" in parts[0] else "(unknown)"
+            attrs = {p.strip().lower() for p in parts[1:]}
+            missing = [flag for flag in ("secure", "httponly", "samesite") if flag not in attrs and f"{flag}=" not in attrs]
             if missing:
                 findings.append(Finding(
                     rule_id="WEB-COOKIE-FLAGS",
@@ -140,14 +204,13 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
                     recommendation="Set Secure, HttpOnly, and an appropriate SameSite attribute on sensitive cookies.",
                 ))
 
-    # Info/robots check (non-intrusive GET of robots.txt)
+    # Info/robots check (non-intrusive GET of robots.txt, no redirects)
     if "info" in checks_set and not error:
         try:
             robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
-            async with httpx.AsyncClient(timeout=6.0, follow_redirects=True, headers={"User-Agent": "KaliGPT-FULL-PRO/1.0"}) as client:
+            async with httpx.AsyncClient(timeout=6.0, follow_redirects=False, headers={"User-Agent": "KaliGPT-FULL-PRO/1.0"}) as client:
                 r = await client.get(robots_url)
                 if r.status_code == 200 and "disallow" in r.text.lower():
-                    # informational only - not a vuln, but worth noting
                     findings.append(Finding(
                         rule_id="WEB-ROBOTS-DISCLOSURE",
                         severity="info",

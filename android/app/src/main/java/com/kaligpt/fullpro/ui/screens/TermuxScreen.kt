@@ -31,8 +31,12 @@ import androidx.compose.ui.unit.dp
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.BgTertiary
+import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.MonoFamily
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import com.kaligpt.fullpro.util.TermuxCommandPolicy
+
+private enum class TermuxLaunchResult { SENT, OPENED_MANUALLY, FAILED }
 
 @Composable
 fun TermuxScreen() {
@@ -40,6 +44,9 @@ fun TermuxScreen() {
     var command by remember { mutableStateOf("pkg update") }
     var approved by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("No command sent.") }
+
+    val check = remember(command) { TermuxCommandPolicy.evaluate(command) }
+    val canRun = check.decision == TermuxCommandPolicy.Decision.ALLOWED && approved
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Text("Termux Integration", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
@@ -66,6 +73,23 @@ fun TermuxScreen() {
             color = AccentGreen
         )
 
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = when (check.decision) {
+                TermuxCommandPolicy.Decision.ALLOWED -> "Policy: ALLOWED (${check.category}) — ${check.reason}"
+                TermuxCommandPolicy.Decision.EMPTY -> "Policy: ${check.reason}"
+                else -> "Policy: BLOCKED — ${check.reason}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (check.decision == TermuxCommandPolicy.Decision.ALLOWED) AccentGreen else Danger
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Allowed examples: pkg update, pkg install python, pwd, ls -la, uname -a, ip addr, ping -c 2 1.1.1.1, curl -I https://example.com. Shell chaining, redirects, root escalation, scripting and destructive commands are blocked.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = approved, onCheckedChange = { approved = it })
@@ -76,26 +100,34 @@ fun TermuxScreen() {
         Button(
             onClick = {
                 val cmd = command.trim()
+                val decision = TermuxCommandPolicy.evaluate(cmd)
                 when {
-                    cmd.isEmpty() -> {
+                    decision.decision == TermuxCommandPolicy.Decision.EMPTY -> {
                         status = "Command is empty."
+                    }
+                    decision.decision != TermuxCommandPolicy.Decision.ALLOWED -> {
+                        status = "Blocked by command policy: ${decision.reason}"
                     }
                     !approved -> {
                         status = "Blocked: explicit approval is required before running any command."
                     }
                     else -> {
-                        val sent = launchTermuxCommand(context = context, command = cmd)
-                        status = if (sent) {
-                            "Command sent to Termux after explicit approval: $cmd"
-                        } else {
-                            "Could not send command. Make sure Termux is installed and allows external commands (RUN_COMMAND)."
-                        }
-                        if (sent) {
-                            Toast.makeText(context, "Sent to Termux (approved)", Toast.LENGTH_SHORT).show()
+                        when (launchTermuxCommand(context = context, command = cmd)) {
+                            TermuxLaunchResult.SENT -> {
+                                status = "Command sent to Termux after approval and allowlist check: $cmd"
+                                Toast.makeText(context, "Sent to Termux (approved)", Toast.LENGTH_SHORT).show()
+                            }
+                            TermuxLaunchResult.OPENED_MANUALLY -> {
+                                status = "Termux was opened, but automatic dispatch failed. Run it manually only if you approve: $cmd"
+                            }
+                            TermuxLaunchResult.FAILED -> {
+                                status = "Could not send command. Install Termux and enable 'Allow external apps to request commands' (RUN_COMMAND)."
+                            }
                         }
                     }
                 }
             },
+            enabled = canRun,
             colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black)
         ) { Text("Run in Termux (requires approval)") }
 
@@ -105,14 +137,14 @@ fun TermuxScreen() {
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Safety note: KaliGPT never runs commands by itself. It only sends a command to Termux after your explicit confirmation. Use only commands you understand. NetHunter Rootless tools can be used inside Termux without requiring device root.",
+            "Safety note: KaliGPT never runs commands by itself. Only allowlisted, non-destructive commands can be handed to Termux after your explicit confirmation. Use only commands you understand. NetHunter Rootless tools can be used inside Termux without requiring device root.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
     }
 }
 
-private fun launchTermuxCommand(context: android.content.Context, command: String): Boolean {
+private fun launchTermuxCommand(context: android.content.Context, command: String): TermuxLaunchResult {
     return try {
         // Termux RUN_COMMAND intent (no root). Requires Termux to be installed and configured.
         val intent = Intent().apply {
@@ -124,17 +156,17 @@ private fun launchTermuxCommand(context: android.content.Context, command: Strin
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
         }
         context.startForegroundService(intent)
-        true
+        TermuxLaunchResult.SENT
     } catch (e: Exception) {
-        // Fallback: try opening Termux so the user can run manually
         try {
             val launch = context.packageManager.getLaunchIntentForPackage("com.termux")
             if (launch != null) {
                 context.startActivity(launch)
+                return TermuxLaunchResult.OPENED_MANUALLY
             }
-            false
         } catch (_: Exception) {
-            false
+            // fall through
         }
+        TermuxLaunchResult.FAILED
     }
 }

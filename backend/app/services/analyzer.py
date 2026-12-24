@@ -5,6 +5,20 @@ from typing import List
 from ..models import Finding
 
 
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)(\b(?:api[_-]?key|secret|password|passwd|pwd|token|private[_-]?key)\b\s*[:=]\s*)(['\"])([^\n'\"]{4,})\2"
+)
+_SECRET_TOKENS = re.compile(
+    r"(sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Remove literal secret values from snippets before returning or storing them."""
+    redacted = _SECRET_ASSIGNMENT.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]{m.group(2)}", text)
+    return _SECRET_TOKENS.sub("[REDACTED]", redacted)
+
+
 RULES: dict[str, list[dict]] = {
     "python": [
         {"id": "PY-EVAL", "pattern": r"\b(eval|exec)\s*\(", "severity": "high",
@@ -127,7 +141,7 @@ def analyze_code(code: str, language: str, filename: str | None = None) -> list[
 
         for i, line in enumerate(lines, start=1):
             if regex.search(line):
-                snippet = line.strip()
+                snippet = redact_secrets(line.strip())
                 if len(snippet) > 200:
                     snippet = snippet[:200] + "..."
                 findings.append(Finding(

@@ -26,8 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kaligpt.fullpro.data.repo.KaliGptRepository
+import com.kaligpt.fullpro.data.settings.SecureStorageException
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.TextSecondary
@@ -46,7 +48,12 @@ fun SettingsScreen(onBack: () -> Unit) {
     var model by remember { mutableStateOf(initial.model) }
     var language by remember { mutableStateOf(initial.language) }
     var streaming by remember { mutableStateOf(initial.streamResponses) }
-    var status by remember { mutableStateOf("Not tested. Keys are stored encrypted on-device.") }
+    var status by remember {
+        mutableStateOf(
+            repo.storageError?.let { "Secure storage error: $it" }
+                ?: "Not tested. Settings and chat history are stored encrypted on-device."
+        )
+    }
     var busy by remember { mutableStateOf(false) }
 
     fun current() = initial.copy(
@@ -68,7 +75,14 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         OutlinedTextField(value = backendUrl, onValueChange = { backendUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Backend URL (e.g. https://your-app.onrender.com)") }, singleLine = true)
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = backendApiKey, onValueChange = { backendApiKey = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Backend X-API-Key (optional, from server env)") }, singleLine = true)
+        OutlinedTextField(
+            value = backendApiKey,
+            onValueChange = { backendApiKey = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Backend X-API-Key (optional, from server env)") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation()
+        )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(value = provider, onValueChange = { provider = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Provider (openrouter / openai)") }, singleLine = true)
         Spacer(Modifier.height(8.dp))
@@ -85,13 +99,27 @@ fun SettingsScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Row {
             Button(onClick = {
-                repo.saveSettings(current())
-                status = "Saved securely on device."
+                status = try {
+                    repo.saveSettings(current())
+                    "Saved securely on device."
+                } catch (e: SecureStorageException) {
+                    "Secure storage error: ${e.message}"
+                } catch (e: IllegalArgumentException) {
+                    "Invalid backend URL: ${e.message}"
+                }
             }, colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black), enabled = !busy) { Text("Save") }
             Spacer(Modifier.padding(start = 8.dp))
             Button(onClick = {
                 val s = current()
-                repo.saveSettings(s)
+                try {
+                    repo.saveSettings(s)
+                } catch (e: SecureStorageException) {
+                    status = "Secure storage error: ${e.message}"
+                    return@Button
+                } catch (e: IllegalArgumentException) {
+                    status = "Invalid backend URL: ${e.message}"
+                    return@Button
+                }
                 busy = true
                 status = "Testing connection..."
                 scope.launch {
@@ -118,6 +146,6 @@ fun SettingsScreen(onBack: () -> Unit) {
         Text("Status", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
         Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(12.dp))
-        Text("Notes: OpenAI/OpenRouter API keys are configured on the backend (Render env vars), not in the APK. The app sends chat requests to your backend. No root required.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text("Notes: OpenAI/OpenRouter API keys are configured on the backend (Render env vars), not in the APK. HTTPS is required for all remote backends; cleartext HTTP is allowed only for local development (10.0.2.2, 127.0.0.1, localhost). Settings and chat history are encrypted on-device; no plaintext fallback. No root required.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
     }
 }

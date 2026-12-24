@@ -2,6 +2,7 @@ package com.kaligpt.fullpro.data.api
 
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.kaligpt.fullpro.data.settings.AppSettings
+import com.kaligpt.fullpro.util.EndpointPolicy
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,7 +23,7 @@ object ApiClient {
     @Volatile private var cachedApi: KaliGptApi? = null
 
     fun get(settings: AppSettings): KaliGptApi {
-        val baseUrl = normalizeBaseUrl(settings.backendUrl)
+        val baseUrl = normalizeBaseUrl(settings.backendUrl).getOrThrow()
         val key = settings.backendApiKey.trim()
         val existing = cachedApi
         if (existing != null && cachedBaseUrl == baseUrl && cachedKey == key) return existing
@@ -73,13 +74,5 @@ object ApiClient {
             .create(KaliGptApi::class.java)
     }
 
-    private fun normalizeBaseUrl(url: String): String {
-        var u = url.trim()
-        if (u.isEmpty()) u = "http://10.0.2.2:8000"
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-            u = "http://$u"
-        }
-        if (!u.endsWith("/")) u = "$u/"
-        return u
-    }
+    fun normalizeBaseUrl(url: String): Result<String> = EndpointPolicy.validate(url)
 }
