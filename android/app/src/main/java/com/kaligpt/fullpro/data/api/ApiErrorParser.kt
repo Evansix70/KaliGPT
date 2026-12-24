@@ -8,7 +8,7 @@ import kotlinx.serialization.json.jsonObject
 
 /** Typed failure carrying the backend's structured error code, if present. */
 class ApiFailure(
-    message: String,
+    override val message: String,
     val code: String? = null,
     val retryAfter: Int? = null,
     cause: Throwable? = null
