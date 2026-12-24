@@ -234,6 +234,16 @@ class KaliGptRepository(private val context: Context) {
             call { ApiClient.get(settings).reports().items }
         }
 
+    suspend fun deleteReport(settings: AppSettings, id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            call { ApiClient.get(settings).deleteReport(id) }
+        }
+
+    suspend fun deleteAllReports(settings: AppSettings): Result<Int> =
+        withContext(Dispatchers.IO) {
+            call { ApiClient.get(settings).deleteAllReports().deleted }
+        }
+
     private inline fun <T> call(block: () -> T): Result<T> =
         try {
             Result.success(block())

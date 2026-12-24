@@ -126,6 +126,11 @@ data class ReportListResponseDto(
 )
 
 @Serializable
+data class DeleteAllResponseDto(
+    val deleted: Int = 0
+)
+
+@Serializable
 data class HealthResponseDto(
     val status: String = "",
     val app: String = "",

@@ -5,6 +5,7 @@ import com.kaligpt.fullpro.data.model.AnalyzeResponseDto
 import com.kaligpt.fullpro.data.model.ChatRequestDto
 import com.kaligpt.fullpro.data.model.ChatResponseDto
 import com.kaligpt.fullpro.data.model.ConfigResponseDto
+import com.kaligpt.fullpro.data.model.DeleteAllResponseDto
 import com.kaligpt.fullpro.data.model.HealthResponseDto
 import com.kaligpt.fullpro.data.model.ModelsResponseDto
 import com.kaligpt.fullpro.data.model.ReportListResponseDto
@@ -13,8 +14,10 @@ import com.kaligpt.fullpro.data.model.ScanResponseDto
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
 
@@ -46,4 +49,10 @@ interface KaliGptApi {
 
     @GET("api/v1/reports")
     suspend fun reports(): ReportListResponseDto
+
+    @DELETE("api/v1/reports/{id}")
+    suspend fun deleteReport(@Path("id") id: String)
+
+    @DELETE("api/v1/reports")
+    suspend fun deleteAllReports(): DeleteAllResponseDto
 }

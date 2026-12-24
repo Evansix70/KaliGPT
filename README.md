@@ -76,3 +76,10 @@ API will be available at `http://localhost:8000` (docs at `/docs`).
 ## Status
 
 This project is built incrementally. See `docs/ARCHITECTURE.md` for the full plan and current status.
+
+## F3 — Hygiene & data lifecycle
+
+- Backend now sends security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, HSTS in production) on **every** response, including rate-limited 429s.
+- Reports can be deleted: `DELETE /api/v1/reports/{id}` removes one; `DELETE /api/v1/reports` wipes all history. The Android Reports screen has per-report Delete plus a confirmed Delete-all.
+- Forced catalog refreshes (`GET /api/v1/models?refresh=true`) are throttled to one upstream call per 60 seconds process-wide, so clients cannot hammer provider catalog APIs on free-tier deployments.
+- Android report details render findings with severity/line/rule instead of raw JSON.

@@ -84,6 +84,8 @@ KaliGPT FULL PRO is a **defensive** cybersecurity AI assistant for Android. It h
   - `POST /api/v1/scan` — authorized web security checks (url, authorized=true).
   - `GET /api/v1/reports` — list reports.
   - `GET /api/v1/reports/{id}` — report detail.
+  - `DELETE /api/v1/reports/{id}` — delete one report (privacy lifecycle).
+  - `DELETE /api/v1/reports` — wipe all reports; returns `{"deleted": n}`.
 - **AI provider layer** (`services/ai_provider.py`):
   - Supports `openai` and `openrouter` providers.
   - Default model: `openrouter/free`.
@@ -150,6 +152,7 @@ Authorized, non-intrusive checks only:
 - **F1**: Stability, error handling, network recovery, encrypted-store corruption quarantine, async SSRF DNS checks, client input validation, and OkHttp 4.12 / Compose compatibility fixes for CI. ✅
 - **F2 (initial polish)**: Stream provider/model metadata + single-line SSE errors, model name validation, dedup-before-scoring in the scanner, live settings refresh in Chat, and safe report sharing. ✅
 - **F2 — AI INTEGRATION**: Cached live provider/model catalog (`/api/v1/models`, enriched `/api/v1/config`), structured secret-redacted error taxonomy across HTTP/SSE, context/token limits, `X-RateLimit-*` quota headers, production fail-closed auth, catalog-driven Settings, Stop/cancel streaming, and manual live smoke script. ✅
+- **F3 — HYGIENE & DATA LIFECYCLE**: HTTP security headers middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, HSTS in production) on every response including 429s, report deletion (`DELETE /api/v1/reports/{id}`, `DELETE /api/v1/reports` for a full privacy wipe) with Android delete/delete-all UI and confirmation dialog, throttled forced catalog refresh (one upstream call per 60s process-wide), and human-readable report details (findings with severity/line instead of raw JSON). ✅
 
 ## 7. Non-goals (explicit)
 

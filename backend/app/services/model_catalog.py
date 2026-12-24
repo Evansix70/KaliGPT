@@ -18,6 +18,20 @@ from ..config import settings
 
 CACHE_TTL_SECONDS = 900
 MAX_LIVE_MODELS = 80
+# Minimum spacing between forced live refreshes so a client cannot use
+# ?refresh=true to hammer upstream catalog APIs (free-tier abuse vector).
+REFRESH_COOLDOWN_SECONDS = 60.0
+
+_refresh_locks: Dict[str, float] = {}
+
+
+def _refresh_allowed(now: float) -> bool:
+    """One forced live refresh per cooldown window, process-wide."""
+    last = _refresh_locks.get("last_forced_refresh", 0.0)
+    if now - last < REFRESH_COOLDOWN_SECONDS:
+        return False
+    _refresh_locks["last_forced_refresh"] = now
+    return True
 
 
 @dataclass(frozen=True)
@@ -80,6 +94,7 @@ def _cache_key(provider: str) -> str:
 
 def clear_model_cache() -> None:
     _cache.clear()
+    _refresh_locks.clear()
 
 
 async def discover_models(provider: str, *, refresh: bool = False) -> Tuple[List[ModelInfo], str]:
@@ -91,6 +106,12 @@ async def discover_models(provider: str, *, refresh: bool = False) -> Tuple[List
     entry = _cache.get(ck)
     if not refresh and entry and entry[0] > now:
         return list(entry[2]), entry[3]
+    # Forced refreshes are throttled process-wide; serve the cache instead.
+    # The very first forced refresh (no cache yet) always goes through.
+    if refresh and not _refresh_allowed(now):
+        if entry:
+            return list(entry[2]), entry[3]
+        refresh = False
 
     key = api_key_for(provider)
     live: List[ModelInfo] = []
