@@ -71,7 +71,7 @@ object ApiErrorParser {
             "PROVIDER_KEY_MISSING" -> "AI provider API key is missing on the server. Configure it in backend env."
             "UPSTREAM_RATE_LIMIT" -> "AI provider rate limit reached. Try again in ${retryAfter ?: 1} s."
             "UPSTREAM_TIMEOUT" -> "AI provider timed out. Try again."
-            "MODEL_UNAVAILABLE" -> "Selected model is unavailable. Refresh models in Settings."
+            "MODEL_UNAVAILABLE" -> "Selected model is unavailable. Refresh the model catalog in Settings."
             "CONTEXT_TOO_LONG" -> "Conversation context is too long. Clear chat history and retry."
             else -> redact(detail)?.take(300) ?: "AI request failed. Check backend and provider configuration."
         }
