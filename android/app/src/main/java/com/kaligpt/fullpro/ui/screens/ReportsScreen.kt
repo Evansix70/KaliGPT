@@ -1,5 +1,6 @@
 package com.kaligpt.fullpro.ui.screens
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -120,7 +121,12 @@ fun ReportsScreen() {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { shareReport(context, detailText) }) {
+                TextButton(onClick = {
+                    if (!shareReport(context, detailText)) {
+                        status = "No share/export app is available on this device."
+                        selected = null
+                    }
+                }) {
                     Text("Share / Export", color = AccentGreen)
                 }
             },
@@ -131,10 +137,15 @@ fun ReportsScreen() {
     }
 }
 
-private fun shareReport(context: Context, text: String) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
+private fun shareReport(context: Context, text: String): Boolean {
+    return try {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share KaliGPT report"))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
     }
-    context.startActivity(Intent.createChooser(intent, "Share KaliGPT report"))
 }

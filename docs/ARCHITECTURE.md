@@ -142,6 +142,11 @@ Authorized, non-intrusive checks only:
 9. Android: Termux integration with explicit approval flow.  ✅
 10. CI: Android APK build workflow + backend CI.  ✅
 
+### Post-delivery hardening
+- **F0**: Android storage/network/Termux policy hardening, backend security headers and CI Android unit tests. ✅
+- **F1**: Stability, error handling, network recovery, encrypted-store corruption quarantine, async SSRF DNS checks, client input validation, and OkHttp 4.12 / Compose compatibility fixes for CI. ✅
+- **F2**: Stream provider/model metadata + single-line SSE errors, model name validation, dedup-before-scoring in the scanner, live settings refresh in Chat, and safe report sharing. ✅
+
 ## 7. Non-goals (explicit)
 
 - No root-only features.

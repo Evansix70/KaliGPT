@@ -1,5 +1,7 @@
 package com.kaligpt.fullpro.ui.screens
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,7 +53,7 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     val repo = remember { KaliGptRepository(context) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val settings = remember { repo.loadSettings() }
+    var settings by remember { mutableStateOf(repo.loadSettings()) }
     var lang by remember { mutableStateOf(settings.language) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -128,6 +130,14 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
         send(lastPrompt)
     }
 
+    // Settings may change while the user is on the Settings tab; refresh on resume.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val updated = repo.loadSettings()
+        settings = updated
+        lang = updated.language
+        status = "Provider: ${updated.provider} • Model: ${updated.model}"
+    }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
     }
@@ -135,7 +145,6 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("KaliGPT FULL PRO", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
                 Text("Defensive AI • ${settings.provider}/${settings.model}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
             IconButton(onClick = {
