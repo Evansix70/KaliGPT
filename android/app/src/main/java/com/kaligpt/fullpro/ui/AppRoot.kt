@@ -11,15 +11,12 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -73,20 +70,6 @@ fun KaliGptRoot() {
 
     Scaffold(
         containerColor = com.kaligpt.fullpro.ui.theme.BgPrimary,
-        topBar = {
-            TopAppBar(
-                title = { Text("KaliGPT FULL PRO", color = AccentOrange) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = com.kaligpt.fullpro.ui.theme.BgTertiary,
-                    titleContentColor = AccentOrange
-                ),
-                actions = {
-                    IconButton(onClick = { navController.navigate(Dest.Settings.route) { launchSingleTop = true } }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = AccentGreen)
-                    }
-                }
-            )
-        },
         bottomBar = {
             NavigationBar(containerColor = BgSecondary) {
                 bottomItems.forEach { dest ->
@@ -118,6 +101,16 @@ fun KaliGptRoot() {
         androidx.compose.foundation.layout.Column(
             modifier = Modifier.fillMaxWidth().padding(innerPadding)
         ) {
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "KaliGPT FULL PRO",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = AccentOrange,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
             banner?.let {
                 Text(
                     "Secure storage unavailable: $it (no plaintext fallback). Settings may not save.",

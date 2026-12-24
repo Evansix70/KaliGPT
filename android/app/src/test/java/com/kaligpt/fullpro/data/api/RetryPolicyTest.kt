@@ -84,3 +84,4 @@ class RetryPolicyTest {
         assertFalse(RetryPolicy.shouldRetry("GET", 0, RuntimeException()))
     }
 }
+
