@@ -128,13 +128,13 @@ async def _chat_openai(messages: list[dict], *, model: str, temperature: float, 
         raise RuntimeError(
             "OpenAI SDK is not installed on the server. Install 'openai' package or use the openrouter provider."
         ) from e
-    client = AsyncOpenAI(api_key=settings.openai_api_key)
-    resp = await client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
+    async with AsyncOpenAI(api_key=settings.openai_api_key, timeout=60.0) as client:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
     reply = (resp.choices[0].message.content or "").strip()
     return {"reply": reply, "provider": "openai", "model": resp.model or model}
 
@@ -219,18 +219,18 @@ async def _stream_openai(messages: list[dict], *, model: str, temperature: float
         from openai import AsyncOpenAI  # type: ignore
     except Exception as e:
         raise RuntimeError("OpenAI SDK is not installed on the server.") from e
-    client = AsyncOpenAI(api_key=settings.openai_api_key)
-    stream = await client.chat.completions.create(
-        model=model,
-        messages=messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        stream=True,
-    )
-    async for chunk in stream:
-        try:
-            delta = chunk.choices[0].delta.content or ""
-        except Exception:
-            delta = ""
-        if delta:
-            yield delta
+    async with AsyncOpenAI(api_key=settings.openai_api_key, timeout=90.0) as client:
+        stream = await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=True,
+        )
+        async for chunk in stream:
+            try:
+                delta = chunk.choices[0].delta.content or ""
+            except Exception:
+                delta = ""
+            if delta:
+                yield delta

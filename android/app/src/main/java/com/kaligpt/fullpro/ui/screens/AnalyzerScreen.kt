@@ -27,6 +27,7 @@ import com.kaligpt.fullpro.data.repo.KaliGptRepository
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import com.kaligpt.fullpro.util.ClientInputPolicy
 import kotlinx.coroutines.launch
 
 @Composable
@@ -55,11 +56,16 @@ fun AnalyzerScreen() {
         Button(
             onClick = {
                 if (code.isBlank()) { result = "Please paste some code to analyze."; return@Button }
+                val lang = ClientInputPolicy.normalizeAnalyzerLanguage(language)
+                    .getOrElse { e ->
+                        result = e.message ?: "Unsupported language."
+                        return@Button
+                    }
                 busy = true
                 result = "Analyzing..."
                 scope.launch {
                     val settings = repo.loadSettings()
-                    val r = repo.analyze(settings, code, language.trim().lowercase(), null)
+                    val r = repo.analyze(settings, code, lang, null)
                     result = r.fold(onSuccess = { resp ->
                         buildString {
                             appendLine(resp.summary)

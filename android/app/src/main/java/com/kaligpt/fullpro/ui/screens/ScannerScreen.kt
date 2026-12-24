@@ -30,6 +30,7 @@ import com.kaligpt.fullpro.data.repo.KaliGptRepository
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import com.kaligpt.fullpro.util.ClientInputPolicy
 import kotlinx.coroutines.launch
 
 @Composable
@@ -65,11 +66,16 @@ fun ScannerScreen() {
                     !authorized -> { result = "Scan blocked: you must confirm authorization before scanning."; return@Button }
                     url.isBlank() || url == "https://" -> { result = "Enter a valid URL."; return@Button }
                 }
+                val normalized = ClientInputPolicy.normalizeScanUrl(url.trim())
+                    .getOrElse { e ->
+                        result = "Invalid target: ${e.message}"
+                        return@Button
+                    }
                 busy = true
                 result = "Scanning (authorized)..."
                 scope.launch {
                     val settings = repo.loadSettings()
-                    val r = repo.scan(settings, url.trim())
+                    val r = repo.scan(settings, normalized)
                     result = r.fold(onSuccess = { resp ->
                         buildString {
                             appendLine(resp.summary)

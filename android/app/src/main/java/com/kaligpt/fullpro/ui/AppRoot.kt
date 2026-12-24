@@ -1,5 +1,7 @@
 package com.kaligpt.fullpro.ui
 
+import android.content.Context
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -9,21 +11,29 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.kaligpt.fullpro.data.repo.KaliGptRepository
 import com.kaligpt.fullpro.ui.screens.AnalyzerScreen
 import com.kaligpt.fullpro.ui.screens.ChatScreen
 import com.kaligpt.fullpro.ui.screens.ReportsScreen
@@ -33,6 +43,7 @@ import com.kaligpt.fullpro.ui.screens.TermuxScreen
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.BgSecondary
+import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.TextSecondary
 
 sealed class Dest(val route: String, val label: String, val icon: ImageVector) {
@@ -46,14 +57,36 @@ sealed class Dest(val route: String, val label: String, val icon: ImageVector) {
 
 private val bottomItems = listOf(Dest.Chat, Dest.Analyzer, Dest.Scanner, Dest.Termux, Dest.Reports)
 
+private fun storageErrorBanner(context: Context): String? =
+    try {
+        KaliGptRepository(context).storageError
+    } catch (_: Exception) {
+        null
+    }
+
 @Composable
 fun KaliGptRoot() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val context = LocalContext.current
 
     Scaffold(
         containerColor = com.kaligpt.fullpro.ui.theme.BgPrimary,
+        topBar = {
+            TopAppBar(
+                title = { Text("KaliGPT FULL PRO", color = AccentOrange) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = com.kaligpt.fullpro.ui.theme.BgTertiary,
+                    titleContentColor = AccentOrange
+                ),
+                actions = {
+                    IconButton(onClick = { navController.navigate(Dest.Settings.route) { launchSingleTop = true } }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = AccentGreen)
+                    }
+                }
+            )
+        },
         bottomBar = {
             NavigationBar(containerColor = BgSecondary) {
                 bottomItems.forEach { dest ->
@@ -81,17 +114,30 @@ fun KaliGptRoot() {
             }
         }
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Dest.Chat.route,
-            modifier = Modifier.padding(innerPadding)
+        val banner = remember(currentDestination) { storageErrorBanner(context) }
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth().padding(innerPadding)
         ) {
-            composable(Dest.Chat.route) { ChatScreen(onOpenSettings = { navController.navigate(Dest.Settings.route) }) }
-            composable(Dest.Analyzer.route) { AnalyzerScreen() }
-            composable(Dest.Scanner.route) { ScannerScreen() }
-            composable(Dest.Termux.route) { TermuxScreen() }
-            composable(Dest.Reports.route) { ReportsScreen() }
-            composable(Dest.Settings.route) { SettingsScreen(onBack = { navController.popBackStack() }) }
+            banner?.let {
+                Text(
+                    "Secure storage unavailable: $it (no plaintext fallback). Settings may not save.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Danger,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+            NavHost(
+                navController = navController,
+                startDestination = Dest.Chat.route,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                composable(Dest.Chat.route) { ChatScreen(onOpenSettings = { navController.navigate(Dest.Settings.route) }) }
+                composable(Dest.Analyzer.route) { AnalyzerScreen() }
+                composable(Dest.Scanner.route) { ScannerScreen() }
+                composable(Dest.Termux.route) { TermuxScreen() }
+                composable(Dest.Reports.route) { ReportsScreen() }
+                composable(Dest.Settings.route) { SettingsScreen(onBack = { navController.popBackStack() }) }
+            }
         }
     }
 }

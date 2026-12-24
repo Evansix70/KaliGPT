@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from ..models import ScanRequest, ScanResponse
 from ..security import verify_api_key
@@ -17,7 +18,8 @@ async def scan(req: ScanRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Scan failed: {type(e).__name__}")
 
-    report = add_report(
+    report = await run_in_threadpool(
+        add_report,
         report_type="scan",
         target=str(req.url),
         summary=summary,

@@ -44,4 +44,47 @@ class ChatHistoryCodecTest {
         assertTrue(changed)
         assertEquals("hi", KaliGptRepository.decodeHistory(secure.getString("chat_history", "") ?: "").first().content)
     }
+
+    // ---- F1 stability: sanitize + request window ----
+
+    @Test
+    fun sanitizeDropsErrorAndBlankMessages() {
+        val messages = listOf(
+            ChatMessageDto("user", "hi"),
+            ChatMessageDto("assistant", ""),
+            ChatMessageDto("assistant", "Error: connection failed"),
+            ChatMessageDto("assistant", "real answer"),
+            ChatMessageDto("system", "ignored role")
+        )
+        val sanitized = KaliGptRepository.sanitizeHistory(messages)
+        assertEquals(listOf("hi", "real answer"), sanitized.map { it.content })
+    }
+
+    @Test
+    fun sanitizeTruncatesOverlongMessages() {
+        val long = "x".repeat(KaliGptRepository.MAX_MESSAGE_CHARS + 500)
+        val sanitized = KaliGptRepository.sanitizeHistory(listOf(ChatMessageDto("user", long)))
+        assertEquals(KaliGptRepository.MAX_MESSAGE_CHARS, sanitized.first().content.length)
+    }
+
+    @Test
+    fun requestHistoryCapsAt20Messages() {
+        val messages = (1..50).map { ChatMessageDto(if (it % 2 == 0) "assistant" else "user", "m$it") }
+        val requested = KaliGptRepository.requestHistory(messages)
+        assertEquals(20, requested.size)
+        assertEquals("m31", requested.first().content)
+        assertEquals("m50", requested.last().content)
+    }
+
+    @Test
+    fun encodeDecodeRoundTripsSanitizedHistory() {
+        val messages = listOf(
+            ChatMessageDto("user", "Përshëndetje"),
+            ChatMessageDto("assistant", "Error: dropped"),
+            ChatMessageDto("assistant", "Përgjigje")
+        )
+        val encoded = KaliGptRepository.encodeHistory(KaliGptRepository.sanitizeHistory(messages))
+        val decoded = KaliGptRepository.decodeHistory(encoded)
+        assertEquals(listOf("Përshëndetje", "Përgjigje"), decoded.map { it.content })
+    }
 }

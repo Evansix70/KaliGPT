@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, List, Optional
@@ -12,6 +13,20 @@ from ..models import Report
 
 
 _lock = threading.Lock()
+# In-memory cache keyed by (path, mtime_ns, size). Avoids re-reading and
+# re-parsing the whole JSON store on every request while staying correct when
+# another worker replaces the file.
+_cache_path: str | None = None
+_cache_sig: tuple[int, int] | None = None
+_cache_items: list[dict[str, Any]] | None = None
+
+
+def _signature(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def _now_iso() -> str:
@@ -24,27 +39,74 @@ def _ensure_parent(path: str) -> None:
         os.makedirs(parent, exist_ok=True)
 
 
+def _invalidate_cache() -> None:
+    global _cache_path, _cache_sig, _cache_items
+    _cache_path = None
+    _cache_sig = None
+    _cache_items = None
+
+
+def _quarantine_corrupt(path: str) -> None:
+    """Preserve unreadable report data instead of silently losing history."""
+    try:
+        backup = f"{path}.corrupt-{int(time.time() * 1000)}"
+        os.replace(path, backup)
+    except OSError:
+        pass
+
+
 def _load_all() -> list[dict[str, Any]]:
+    global _cache_path, _cache_sig, _cache_items
     path = settings.reports_file
-    if not os.path.exists(path):
+    sig = _signature(path)
+    if sig is None:
+        _invalidate_cache()
         return []
+    if _cache_items is not None and _cache_path == path and _cache_sig == sig:
+        return list(_cache_items)
+
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data, list):
-            return data
+        if not isinstance(data, list):
+            _quarantine_corrupt(path)
+            _invalidate_cache()
+            return []
+        items = [it for it in data if isinstance(it, dict)]
     except Exception:
+        _quarantine_corrupt(path)
+        _invalidate_cache()
         return []
-    return []
+
+    _cache_path = path
+    _cache_sig = sig
+    _cache_items = items
+    return list(items)
 
 
 def _save_all(items: list[dict[str, Any]]) -> None:
+    global _cache_path, _cache_sig, _cache_items
     path = settings.reports_file
     _ensure_parent(path)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(items, f, ensure_ascii=False, indent=2, default=str)
-    os.replace(tmp, path)
+    # Create with owner-only permissions so any sensitive finding data in the
+    # store is never world-readable, then atomically replace the target.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(items, f, ensure_ascii=False, indent=2, default=str)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    _cache_path = path
+    _cache_sig = _signature(path)
+    _cache_items = items
 
 
 def _dump(model: Any) -> dict:

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..models import Report, ReportListResponse
 from ..security import verify_api_key
@@ -8,7 +8,7 @@ router = APIRouter(prefix="/api/v1", tags=["reports"])
 
 
 @router.get("/reports", response_model=ReportListResponse, dependencies=[Depends(verify_api_key)])
-async def reports(limit: int = 100):
+async def reports(limit: int = Query(default=100, ge=1, le=500)):
     return ReportListResponse(items=list_reports(limit=limit))
 
 

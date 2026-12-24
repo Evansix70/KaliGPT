@@ -17,4 +17,5 @@ async def verify_api_key(x_api_key: str | None = Header(default=None)) -> None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key",
+            headers={"WWW-Authenticate": "ApiKey"},
         )

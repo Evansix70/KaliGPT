@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,7 +42,8 @@ import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
-data class UiMessage(val role: String, val content: String)
+/** local=true marks welcome/error notices that must never be persisted or sent to the AI. */
+data class UiMessage(val role: String, val content: String, val local: Boolean = false)
 
 @Composable
 fun ChatScreen(onOpenSettings: () -> Unit) {
@@ -53,26 +55,81 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     var lang by remember { mutableStateOf(settings.language) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var lastPrompt by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Provider: ${settings.provider} • Model: ${settings.model}") }
     val messages = remember {
         val loaded = repo.loadChatHistory().map { UiMessage(it.role, it.content) }
         mutableStateListOf<UiMessage>().apply {
             if (loaded.isEmpty()) {
-                add(UiMessage("assistant", "Përshëndetje! I am KaliGPT FULL PRO (defensive mode). Ask about secure coding, authorized security checks, or code analysis. / Më pyet për siguri kibernetike mbrojtëse."))
+                add(UiMessage("assistant", "Përshëndetje! I am KaliGPT FULL PRO (defensive mode). Ask about secure coding, authorized security checks, or code analysis. / Më pyet për siguri kibernetike mbrojtëse.", local = true))
             } else addAll(loaded)
         }
     }
 
     fun persist() {
         try {
-            repo.saveChatHistory(messages.filter { it.role == "user" || it.role == "assistant" }.map { ChatMessageDto(it.role, it.content) })
+            repo.saveChatHistory(
+                messages.filter { !it.local && (it.role == "user" || it.role == "assistant") }
+                    .map { ChatMessageDto(it.role, it.content) }
+            )
         } catch (_: Exception) {
             status = "Warning: encrypted chat history could not be saved."
         }
     }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+    fun send(text: String) {
+        lastPrompt = text
+        input = ""
+        messages.add(UiMessage("user", text))
+        messages.add(UiMessage("assistant", ""))
+        val assistantIndex = messages.lastIndex
+        busy = true
+        status = "Connecting..."
+        scope.launch {
+            val history = KaliGptRepository.requestHistory(
+                messages.filter { !it.local }.map { ChatMessageDto(it.role, it.content) }
+            )
+            val s = repo.loadSettings()
+            val useStream = s.streamResponses
+            var acc = ""
+            val result = if (useStream) {
+                repo.chatStream(s, history, lang) { delta ->
+                    acc += delta
+                    messages[assistantIndex] = UiMessage("assistant", acc)
+                }.map { acc }
+            } else {
+                repo.chat(s, history, lang).map { it.reply }
+            }
+            result.onSuccess { reply ->
+                if (reply.isNotBlank()) messages[assistantIndex] = UiMessage("assistant", reply)
+                else if (acc.isBlank()) messages[assistantIndex] = UiMessage("assistant", "(empty response)", local = true)
+                status = "OK • ${s.provider}/${s.model}"
+                persist()
+            }.onFailure { e ->
+                val msg = e.message ?: "Connection error"
+                if (acc.isNotBlank()) {
+                    // Preserve partially streamed answer and add a separate local error notice.
+                    messages.add(UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true))
+                } else {
+                    messages[assistantIndex] = UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true)
+                }
+                status = "Error • Retry available"
+                persist()
+            }
+            busy = false
+        }
+    }
+
+    fun retry() {
+        if (busy || lastPrompt.isBlank()) return
+        while (messages.isNotEmpty() && messages.last().local) messages.removeAt(messages.lastIndex)
+        if (messages.isNotEmpty() && messages.last().role == "assistant") messages.removeAt(messages.lastIndex)
+        if (messages.isNotEmpty() && messages.last().role == "user") messages.removeAt(messages.lastIndex)
+        send(lastPrompt)
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -83,14 +140,18 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
             }
             IconButton(onClick = {
                 messages.clear()
-                messages.add(UiMessage("assistant", "Chat history cleared. / Historiku u pastrua."))
+                messages.add(UiMessage("assistant", "Chat history cleared. / Historiku u pastrua.", local = true))
                 repo.clearChatHistory()
+                status = "History cleared."
             }) { Icon(Icons.Filled.Delete, contentDescription = "Clear", tint = TextSecondary) }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = AccentGreen) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = { lang = "en" }, label = { Text("EN") }, leadingIcon = { if (lang == "en") Text("•", color = AccentGreen) })
             AssistChip(onClick = { lang = "sq" }, label = { Text("SQ") }, leadingIcon = { if (lang == "sq") Text("•", color = AccentGreen) })
+            if (!busy && messages.lastOrNull()?.local == true && messages.lastOrNull()?.content?.startsWith("Error:") == true) {
+                TextButton(onClick = { retry() }) { Text("Retry", color = AccentOrange) }
+            }
             Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(8.dp))
@@ -107,7 +168,10 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = { value ->
+                    if (value.length <= KaliGptRepository.MAX_MESSAGE_CHARS) input = value
+                    else status = "Message limit: ${KaliGptRepository.MAX_MESSAGE_CHARS} characters."
+                },
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(if (lang == "sq") "Shkruaj pyetjen..." else "Ask in English or Shqip...") },
                 maxLines = 4,
@@ -117,36 +181,7 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
             IconButton(enabled = !busy, onClick = {
                 val text = input.trim()
                 if (text.isEmpty()) return@IconButton
-                input = ""
-                messages.add(UiMessage("user", text))
-                messages.add(UiMessage("assistant", ""))
-                val assistantIndex = messages.lastIndex
-                busy = true
-                status = "Connecting..."
-                scope.launch {
-                    val history = messages.filter { it.content.isNotBlank() }.takeLast(20).map { ChatMessageDto(it.role, it.content) }
-                    val s = repo.loadSettings()
-                    val useStream = s.streamResponses
-                    val result = if (useStream) {
-                        var acc = ""
-                        repo.chatStream(s, history, lang) { delta ->
-                            acc += delta
-                            messages[assistantIndex] = UiMessage("assistant", acc)
-                        }.map { acc }
-                    } else {
-                        repo.chat(s, history, lang).map { it.reply }
-                    }
-                    result.onSuccess { reply ->
-                        if (reply.isNotBlank()) messages[assistantIndex] = UiMessage("assistant", reply)
-                        status = "OK • ${s.provider}/${s.model}"
-                        persist()
-                    }.onFailure { e ->
-                        val msg = e.message ?: "Connection error"
-                        messages[assistantIndex] = UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).")
-                        status = "Error"
-                    }
-                    busy = false
-                }
+                send(text)
             }) {
                 Icon(Icons.Filled.Send, contentDescription = "Send", tint = AccentOrange)
             }

@@ -5,6 +5,7 @@ import socket
 from typing import List
 from urllib.parse import urljoin, urlparse
 import httpx
+from starlette.concurrency import run_in_threadpool
 
 from ..models import Finding
 
@@ -30,30 +31,33 @@ def _normalize_url(url: str) -> str:
     return url
 
 
-def _host_is_safe(hostname: str) -> bool:
-    """SSRF guard: reject non-public hosts (loopback, RFC1918, link-local,
-    cloud metadata, IPv6 local/reserved). Fail closed on DNS errors."""
+def _prepare_host(hostname: str) -> str | None:
     host = (hostname or "").strip().lower().rstrip(".")
     if not host:
-        return False
+        return None
     if host in BLOCKED_HOSTNAMES or host.endswith(".localhost") or host.endswith(".internal"):
-        return False
+        return None
+    return host
+
+
+def _resolve_addresses(host: str) -> list:
+    """Resolve all addresses for a hostname; raises on failure (fail closed)."""
     try:
-        ip = ipaddress.ip_address(host)
-        addresses = [ip]
-    except ValueError:
+        infos = socket.getaddrinfo(host, None)
+    except Exception as e:
+        raise OSError("DNS resolution failed") from e
+    addresses = []
+    for info in infos:
         try:
-            infos = socket.getaddrinfo(host, None)
-        except Exception:
-            return False
-        addresses = []
-        for info in infos:
-            try:
-                addresses.append(ipaddress.ip_address(info[4][0]))
-            except ValueError:
-                return False
-        if not addresses:
-            return False
+            addresses.append(ipaddress.ip_address(info[4][0]))
+        except ValueError as e:
+            raise ValueError("Invalid resolved address") from e
+    if not addresses:
+        raise ValueError("No addresses resolved")
+    return addresses
+
+
+def _addresses_are_safe(addresses: list) -> bool:
     for ip in addresses:
         if (
             ip.is_private
@@ -68,7 +72,39 @@ def _host_is_safe(hostname: str) -> bool:
     return True
 
 
-def _validate_target(url: str) -> None:
+def _host_is_safe(hostname: str) -> bool:
+    """SSRF guard: reject non-public hosts (loopback, RFC1918, link-local,
+    cloud metadata, IPv6 local/reserved). Fail closed on DNS errors."""
+    host = _prepare_host(hostname)
+    if host is None:
+        return False
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = _resolve_addresses(host)
+        except Exception:
+            return False
+    return _addresses_are_safe(addresses)
+
+
+async def _host_is_safe_async(hostname: str) -> bool:
+    """Async variant: DNS resolution runs in a worker thread so the ASGI event
+    loop is never blocked by a slow or unresponsive resolver."""
+    host = _prepare_host(hostname)
+    if host is None:
+        return False
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = await run_in_threadpool(_resolve_addresses, host)
+        except Exception:
+            return False
+    return _addresses_are_safe(addresses)
+
+
+def _check_target_syntax(url: str):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Only http/https URLs are supported.")
@@ -76,7 +112,18 @@ def _validate_target(url: str) -> None:
         raise ValueError("Invalid URL.")
     if parsed.username or parsed.password:
         raise ValueError("Credentials in scan URL are not allowed.")
+    return parsed
+
+
+def _validate_target(url: str) -> None:
+    parsed = _check_target_syntax(url)
     if not _host_is_safe(parsed.hostname):
+        raise ValueError("Blocked target: only public hosts may be scanned (private/loopback/metadata targets are refused).")
+
+
+async def _validate_target_async(url: str) -> None:
+    parsed = _check_target_syntax(url)
+    if not await _host_is_safe_async(parsed.hostname):
         raise ValueError("Blocked target: only public hosts may be scanned (private/loopback/metadata targets are refused).")
 
 
@@ -85,7 +132,7 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
         raise ValueError("Scan refused: authorized=true is required. Only scan targets you own or have explicit permission to test.")
 
     url = _normalize_url(str(url))
-    _validate_target(url)
+    await _validate_target_async(url)
     parsed = urlparse(url)
 
     checks_set = {c.lower().strip() for c in (checks or [])}
@@ -127,7 +174,7 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
         }) as client:
             current = url
             for _ in range(MAX_REDIRECTS + 1):
-                _validate_target(current)
+                await _validate_target_async(current)
                 try:
                     resp = await client.head(current)
                     if resp.status_code >= 405 or resp.status_code == 400:
@@ -153,7 +200,7 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
     except ValueError:
         raise
     except Exception as e:
-        error = str(e)[:300]
+        error = " ".join(str(e)[:300].splitlines())
         findings.append(Finding(
             rule_id="WEB-REQUEST-FAILED",
             severity="info",
