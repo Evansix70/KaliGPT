@@ -6,6 +6,7 @@ import java.net.URI
  * get clear, immediate feedback instead of raw HTTP 422 JSON errors. */
 object ClientInputPolicy {
     val ANALYZER_LANGUAGES = listOf("php", "python", "javascript", "html", "css")
+    private val SCHEME_PREFIX = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
 
     fun normalizeAnalyzerLanguage(raw: String): Result<String> = runCatching {
         val lang = raw.trim().lowercase()
@@ -22,7 +23,14 @@ object ClientInputPolicy {
     fun normalizeScanUrl(raw: String): Result<String> = runCatching {
         var u = raw.trim()
         if (u.isEmpty()) throw IllegalArgumentException("Enter a target URL.")
-        if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+        // Reject explicit non-http(s) schemes before prepending https://, otherwise
+        // "ftp://example.com" would silently become "https://ftp://example.com".
+        val explicitScheme = SCHEME_PREFIX.find(u)?.groupValues?.get(1)?.lowercase()
+        if (explicitScheme != null) {
+            if (explicitScheme != "http" && explicitScheme != "https") {
+                throw IllegalArgumentException("Only http/https target URLs are supported.")
+            }
+        } else {
             u = "https://$u"
         }
         val uri = try {

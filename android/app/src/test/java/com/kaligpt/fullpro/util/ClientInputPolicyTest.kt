@@ -60,6 +60,7 @@ class ClientInputPolicyTest {
     @Test
     fun rejectsUnsupportedScheme() {
         assertTrue(ClientInputPolicy.normalizeScanUrl("ftp://example.com").isFailure)
+        assertTrue(ClientInputPolicy.normalizeScanUrl("ftp:example.com").isFailure)
         assertTrue(ClientInputPolicy.normalizeScanUrl("file:///etc/passwd").isFailure)
     }
 
