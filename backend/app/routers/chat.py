@@ -5,9 +5,19 @@ from fastapi.responses import StreamingResponse
 from ..config import settings
 from ..models import ChatRequest, ChatResponse, ConfigResponse, ProviderInfo
 from ..security import verify_api_key
-from ..services.ai_provider import chat_completion, chat_completion_stream, provider_catalog
+from ..services.ai_provider import (
+    chat_completion,
+    chat_completion_stream,
+    provider_catalog,
+    resolve_provider_model,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
+
+
+def _sse_error(text: object) -> str:
+    """Keep SSE error payloads on one line so framing is never broken."""
+    return " ".join(str(text)[:400].splitlines()) or "Unknown error"
 
 
 @router.get("/config", response_model=ConfigResponse, dependencies=[Depends(verify_api_key)])
@@ -49,22 +59,27 @@ async def chat(req: ChatRequest):
 
 @router.post("/chat/stream", dependencies=[Depends(verify_api_key)])
 async def chat_stream(req: ChatRequest):
+    try:
+        provider, model = resolve_provider_model(req.provider, req.model)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     async def gen():
         try:
             async for delta in chat_completion_stream(
                 req.messages,
-                provider=req.provider,
-                model=req.model,
+                provider=provider,
+                model=model,
                 language=req.language,
                 temperature=req.temperature,
                 max_tokens=req.max_tokens,
             ):
                 yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'done': True, 'provider': req.provider or settings.default_provider, 'model': req.model or settings.default_model})}\n\n"
+            yield f"data: {json.dumps({'done': True, 'provider': provider, 'model': model})}\n\n"
         except ValueError as e:
-            yield f"data: {json.dumps({'error': str(e), 'type': 'bad_request'})}\n\n"
+            yield f"data: {json.dumps({'error': _sse_error(e), 'type': 'bad_request'})}\n\n"
         except RuntimeError as e:
-            yield f"data: {json.dumps({'error': str(e), 'type': 'upstream'})}\n\n"
+            yield f"data: {json.dumps({'error': _sse_error(e), 'type': 'upstream'})}\n\n"
         except Exception as e:
             yield f"data: {json.dumps({'error': f'Chat failed: {type(e).__name__}', 'type': 'server'})}\n\n"
 

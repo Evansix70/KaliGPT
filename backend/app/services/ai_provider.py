@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import AsyncIterator, List, Optional
 import json
+import re
 import httpx
 
 from ..config import settings
@@ -75,12 +76,29 @@ def _normalize_messages(messages: List[ChatMessage], language: str) -> list[dict
     return out
 
 
-def _resolve(provider: Optional[str], model: Optional[str]) -> tuple[str, str]:
+MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+PROVIDER_DEFAULT_MODELS = {"openrouter": "openrouter/free", "openai": "gpt-4o-mini"}
+
+
+def resolve_provider_model(provider: Optional[str], model: Optional[str]) -> tuple[str, str]:
+    """Validate and normalize provider/model before calling any upstream API."""
     provider = (provider or settings.default_provider or "openrouter").lower().strip()
-    model = (model or settings.default_model or "openrouter/free").strip()
-    if provider not in ("openai", "openrouter"):
+    if provider not in PROVIDER_DEFAULT_MODELS:
         raise ValueError(f"Unsupported provider: {provider}. Use 'openai' or 'openrouter'.")
-    return provider, model
+    raw_model = str(model or "").strip()
+    if not raw_model:
+        # Use the configured global default only when it belongs to the selected provider.
+        raw_model = (
+            settings.default_model
+            if provider == settings.default_provider
+            else PROVIDER_DEFAULT_MODELS[provider]
+        )
+    if not MODEL_PATTERN.match(raw_model):
+        raise ValueError("Invalid model name: only letters, digits, '.', '_', ':', '/' and '-' (max 120 chars) are allowed.")
+    return provider, raw_model
+
+
+_resolve = resolve_provider_model
 
 
 async def chat_completion(

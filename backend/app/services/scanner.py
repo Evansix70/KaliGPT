@@ -267,14 +267,7 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
         except Exception:
             pass
 
-    # Score (simple, defensive heuristic)
-    score = 100
-    penalty = {"critical": 25, "high": 15, "medium": 8, "low": 3, "info": 0}
-    for f in findings:
-        score -= penalty.get(f.severity, 0)
-    score = max(0, min(100, score))
-
-    # De-dup
+    # De-dup before scoring so identical findings never penalize twice.
     seen = set()
     uniq: List[Finding] = []
     for f in findings:
@@ -283,6 +276,13 @@ async def scan_url(url: str, *, authorized: bool, checks: list[str]) -> tuple[in
             continue
         seen.add(key)
         uniq.append(f)
+
+    # Score (simple, defensive heuristic)
+    score = 100
+    penalty = {"critical": 25, "high": 15, "medium": 8, "low": 3, "info": 0}
+    for f in uniq:
+        score -= penalty.get(f.severity, 0)
+    score = max(0, min(100, score))
 
     sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
     uniq.sort(key=lambda x: sev_order.get(x.severity, 9))
