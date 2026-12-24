@@ -29,26 +29,10 @@ object ApiErrorParser {
 
     fun parse(code: Int, rawBody: String?, retryAfterSeconds: String? = null): ApiFailure {
         val retryAfter = retryAfterSeconds?.toIntOrNull()?.takeIf { it > 0 }
+            ?: extractRetryAfter(rawBody)
         val (errCode, rawDetail) = extractError(rawBody)
         val detail = redact(rawDetail)
-        val message = when (errCode) {
-            "PROVIDER_KEY_MISSING" -> "AI provider API key is missing on the server. Configure OPENAI_API_KEY or OPENROUTER_API_KEY in backend env."
-            "MODEL_UNAVAILABLE" -> "Selected model is unavailable. Refresh the model catalog in Settings."
-            "UPSTREAM_RATE_LIMIT" -> "AI provider rate limit reached. Try again in ${retryAfter ?: 1} s."
-            "UPSTREAM_TIMEOUT" -> "AI provider timed out. Try again."
-            "CONTEXT_TOO_LONG" -> "Conversation context is too long. Clear chat history and retry."
-            "INVALID_MODEL", "UNSUPPORTED_PROVIDER" -> "Invalid provider or model. Choose one from Settings."
-            "AUTH_NOT_CONFIGURED" -> "Backend auth is not configured: set APP_API_KEY when APP_ENV=production."
-            "RATE_LIMIT_EXCEEDED" -> rateLimitMessage(retryAfter)
-            else -> when {
-                code == 429 -> rateLimitMessage(retryAfter)
-                code == 401 || code == 403 -> "Unauthorized: check backend X-API-Key in Settings."
-                code == 422 -> "Invalid request data. Check target URL, language, provider and model."
-                !detail.isNullOrBlank() -> detail.take(300)
-                else -> "HTTP $code. Check backend URL, network, and Settings."
-            }
-        }
-        return ApiFailure(message, code = errCode, retryAfter = retryAfter)
+        return ApiFailure(messageForCode(errCode, code, retryAfter, detail), code = errCode, retryAfter = retryAfter)
     }
 
     /** Parses SSE `error` payloads (string for legacy servers or structured object). */
@@ -61,20 +45,13 @@ object ApiErrorParser {
                 val obj = json.parseToJsonElement(raw).jsonObject
                 code = (obj["code"] as? JsonPrimitive)?.contentOrNull
                 detail = (obj["message"] as? JsonPrimitive)?.contentOrNull ?: raw
-                retryAfter = (obj["retry_after"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                retryAfter = (obj["retry_after"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 }
             } catch (_: Exception) {
                 // fall through to raw string
             }
         }
         code = code ?: type?.uppercase()
-        val message = when (code) {
-            "PROVIDER_KEY_MISSING" -> "AI provider API key is missing on the server. Configure it in backend env."
-            "UPSTREAM_RATE_LIMIT" -> "AI provider rate limit reached. Try again in ${retryAfter ?: 1} s."
-            "UPSTREAM_TIMEOUT" -> "AI provider timed out. Try again."
-            "MODEL_UNAVAILABLE" -> "Selected model is unavailable. Refresh the model catalog in Settings."
-            "CONTEXT_TOO_LONG" -> "Conversation context is too long. Clear chat history and retry."
-            else -> redact(detail)?.take(300) ?: "AI request failed. Check backend and provider configuration."
-        }
+        val message = messageForCode(code, null, retryAfter, redact(detail))
         return ApiFailure(message, code = code, retryAfter = retryAfter)
     }
 
@@ -94,6 +71,41 @@ object ApiErrorParser {
     private fun rateLimitMessage(retryAfter: Int?): String =
         if (retryAfter != null && retryAfter > 0) "Rate limit exceeded. Try again in $retryAfter s."
         else "Rate limit exceeded. Try again later."
+
+    private fun messageForCode(
+        errCode: String?,
+        httpCode: Int?,
+        retryAfter: Int?,
+        detail: String?
+    ): String = when (errCode) {
+        "PROVIDER_KEY_MISSING" -> "AI provider API key is missing on the server. Configure OPENAI_API_KEY or OPENROUTER_API_KEY in backend env."
+        "MODEL_UNAVAILABLE" -> "Selected model is unavailable. Refresh the model catalog in Settings."
+        "UPSTREAM_RATE_LIMIT" -> "AI provider rate limit reached. Try again in ${retryAfter ?: 1} s."
+        "UPSTREAM_TIMEOUT" -> "AI provider timed out. Try again."
+        "CONTEXT_TOO_LONG" -> "Conversation context is too long. Clear chat history and retry."
+        "INVALID_MODEL", "UNSUPPORTED_PROVIDER" -> "Invalid provider or model. Choose one from Settings."
+        "AUTH_NOT_CONFIGURED" -> "Backend auth is not configured: set APP_API_KEY when APP_ENV=production."
+        "RATE_LIMIT_EXCEEDED" -> rateLimitMessage(retryAfter)
+        else -> when {
+            httpCode == 429 -> rateLimitMessage(retryAfter)
+            httpCode == 401 || httpCode == 403 -> "Unauthorized: check backend X-API-Key in Settings."
+            httpCode == 422 -> "Invalid request data. Check target URL, language, provider and model."
+            !detail.isNullOrBlank() -> detail.take(300)
+            httpCode != null -> "HTTP $httpCode. Check backend URL, network, and Settings."
+            else -> "AI request failed. Check backend and provider configuration."
+        }
+    }
+
+    private fun extractRetryAfter(rawBody: String?): Int? {
+        if (rawBody.isNullOrBlank()) return null
+        return try {
+            val root = json.parseToJsonElement(rawBody).jsonObject
+            val obj = (root["error"] as? JsonObject) ?: (root["detail"] as? JsonObject) ?: root
+            (obj["retry_after"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /** Returns (structured error code, message/detail) from error/detail payloads. */
     private fun extractError(text: String?): Pair<String?, String?> {

@@ -101,4 +101,21 @@ class ApiErrorParserTest {
         assertEquals("MODEL_UNAVAILABLE", failure.code)
         assertTrue(failure.message.contains("Refresh the model catalog"))
     }
+
+    @Test
+    fun parsesRetryAfterFromStructuredBodyWhenHeaderIsMissing() {
+        val body = """{"error":{"code":"UPSTREAM_RATE_LIMIT","message":"slow down","retry_after":9}}"""
+        val failure = ApiErrorParser.parse(429, body)
+        assertEquals(9, failure.retryAfter)
+        assertTrue(failure.message.contains("9 s"))
+    }
+
+    @Test
+    fun sseErrorUsesSameGuidanceAsHttpErrorAndRedactsSecrets() {
+        val body = """{"code":"INVALID_MODEL","message":"bad key sk-abcdefgh123456"}"""
+        val failure = ApiErrorParser.parseSseError(body, type = "invalid_model")
+        assertEquals("INVALID_MODEL", failure.code)
+        assertTrue(failure.message.contains("Choose one from Settings"))
+        assertTrue(!failure.message.contains("sk-abcdefgh123456"))
+    }
 }

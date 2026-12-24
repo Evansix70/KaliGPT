@@ -60,8 +60,11 @@ object ApiClient {
                 reqBuilder.header("X-API-Key", apiKey)
             }
             val response = chain.proceed(reqBuilder.build())
-            response.header("X-RateLimit-Remaining")?.toIntOrNull()?.let { RateLimitState.remaining = it }
-            response.header("X-RateLimit-Reset")?.toIntOrNull()?.let { RateLimitState.resetSeconds = it }
+            // Only chat responses update the chat quota displayed in ChatScreen.
+            if (chain.request().url.encodedPath.contains("/chat")) {
+                response.header("X-RateLimit-Remaining")?.toIntOrNull()?.let { RateLimitState.remaining = it }
+                response.header("X-RateLimit-Reset")?.toIntOrNull()?.let { RateLimitState.resetSeconds = it }
+            }
             response
         }
         val logging = HttpLoggingInterceptor().apply {

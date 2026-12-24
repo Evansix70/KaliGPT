@@ -99,6 +99,31 @@ async def test_discover_falls_back_to_static_when_upstream_fails(monkeypatch):
     assert "gpt-4o-mini" in {m.id for m in models}
 
 
+@pytest.mark.asyncio
+async def test_refresh_failure_serves_stale_live_catalog(monkeypatch):
+    monkeypatch.setattr(model_catalog.httpx, "AsyncClient", FakeAsyncClient)
+    live, source = await model_catalog.discover_models("openrouter")
+    assert source == "live"
+
+    class BrokenClient(FakeAsyncClient):
+        async def get(self, url, **kwargs):
+            raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(model_catalog.httpx, "AsyncClient", BrokenClient)
+    cached, source2 = await model_catalog.discover_models("openrouter", refresh=True)
+    assert source2 == "cache"
+    assert [m.id for m in cached] == [m.id for m in live]
+
+
+def test_merge_keeps_curated_defaults_when_live_catalog_exceeds_limit():
+    many = [model_catalog.ModelInfo(f"vendor/model-{i}", f"Model {i}") for i in range(200)]
+    merged = model_catalog._merge_with_static("openrouter", many)
+    assert len(merged) == model_catalog.MAX_LIVE_MODELS
+    assert [m.id for m in merged[:len(model_catalog.STATIC_MODELS["openrouter"])]] == [
+        m.id for m in model_catalog.STATIC_MODELS["openrouter"]
+    ]
+
+
 def test_models_endpoint_and_extended_config(monkeypatch):
     monkeypatch.setattr(model_catalog.httpx, "AsyncClient", FakeAsyncClient)
     client = TestClient(create_app())

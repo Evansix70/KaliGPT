@@ -88,10 +88,9 @@ async def discover_models(provider: str, *, refresh: bool = False) -> Tuple[List
         return [], "static"
     ck = _cache_key(provider)
     now = time.monotonic()
-    if not refresh:
-        entry = _cache.get(ck)
-        if entry and entry[0] > now:
-            return list(entry[2]), entry[3]
+    entry = _cache.get(ck)
+    if not refresh and entry and entry[0] > now:
+        return list(entry[2]), entry[3]
 
     key = api_key_for(provider)
     live: List[ModelInfo] = []
@@ -108,17 +107,31 @@ async def discover_models(provider: str, *, refresh: bool = False) -> Tuple[List
         _cache[ck] = (now + CACHE_TTL_SECONDS, ck, merged, "live")
         return merged, "live"
 
+    # Keep serving a previously discovered live catalog when a refresh fails.
+    if entry and entry[3] == "live":
+        _cache[ck] = (now + 60.0, ck, list(entry[2]), "live")
+        return list(entry[2]), "cache"
+
     fallback = static_catalog(provider)
     _cache[ck] = (now + 60.0, ck, fallback, "static")
     return fallback, "static"
 
 
 def _merge_with_static(provider: str, live: List[ModelInfo]) -> List[ModelInfo]:
-    """Ensure curated defaults are always present even if upstream omits them."""
+    """Keep curated defaults first so they are never truncated by MAX_LIVE_MODELS."""
     by_id = {m.id: m for m in live}
-    for model in static_catalog(provider):
-        by_id.setdefault(model.id, model)
-    ordered = list(by_id.values())
+    curated = static_catalog(provider)
+    ordered: List[ModelInfo] = []
+    seen = set()
+    for model in curated:
+        ordered.append(by_id.get(model.id, model))
+        seen.add(model.id)
+    for model in live:
+        if model.id not in seen:
+            ordered.append(model)
+            seen.add(model.id)
+            if len(ordered) >= MAX_LIVE_MODELS:
+                break
     return ordered[:MAX_LIVE_MODELS]
 
 
