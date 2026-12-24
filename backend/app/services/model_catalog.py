@@ -110,7 +110,9 @@ async def discover_models(provider: str, *, refresh: bool = False) -> Tuple[List
     # The very first forced refresh (no cache yet) always goes through.
     if refresh and not _refresh_allowed(now):
         if entry:
-            return list(entry[2]), entry[3]
+            # Report the provenance honestly: the client asked for a live
+            # refresh and was served from cache within the cooldown window.
+            return list(entry[2]), "cache"
         refresh = False
 
     key = api_key_for(provider)
