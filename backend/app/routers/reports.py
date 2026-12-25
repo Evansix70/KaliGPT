@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
@@ -9,8 +11,11 @@ router = APIRouter(prefix="/api/v1", tags=["reports"])
 
 
 @router.get("/reports", response_model=ReportListResponse, dependencies=[Depends(verify_api_key)])
-async def reports(limit: int = Query(default=100, ge=1, le=500)):
-    return ReportListResponse(items=list_reports(limit=limit))
+async def reports(
+    limit: int = Query(default=100, ge=1, le=500),
+    type: Optional[str] = Query(default=None, pattern="^(scan|analyze)$"),
+):
+    return ReportListResponse(items=list_reports(limit=limit, type_filter=type))
 
 
 @router.get("/reports/{report_id}", response_model=Report, dependencies=[Depends(verify_api_key)])

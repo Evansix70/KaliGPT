@@ -92,6 +92,10 @@ class RateLimitMiddleware:
     def _bucket(self, path: str) -> str:
         if path.startswith("/api/v1/chat"):
             return "chat"
+        # AI-augmented analysis performs an upstream provider call per request,
+        # so it shares the chat budget rather than the general one.
+        if path == "/api/v1/analyze/ai":
+            return "chat"
         if path == "/api/v1/scan":
             return "scan"
         return "general"

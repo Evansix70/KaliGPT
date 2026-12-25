@@ -101,6 +101,17 @@ class AnalyzeResponse(BaseModel):
     report_id: Optional[str] = None
 
 
+class AiAnalyzeResponse(BaseModel):
+    """Response for AI-augmented code review (POST /api/v1/analyze/ai)."""
+    language: str
+    summary: str  # rule-based summary (unchanged behavior)
+    findings: List[Finding]
+    ai_summary: str
+    provider: str
+    model: str
+    report_id: Optional[str] = None
+
+
 # ---- Web scan ----
 
 class ScanRequest(BaseModel):

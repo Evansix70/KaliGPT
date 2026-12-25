@@ -38,6 +38,8 @@ fun AnalyzerScreen() {
     var code by remember { mutableStateOf("") }
     var language by remember { mutableStateOf("python") }
     var result by remember { mutableStateOf("Paste code and run a defensive static analysis. No code is executed.") }
+    var aiResult by remember { mutableStateOf<String?>(null) }
+    var aiBusy by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
@@ -84,12 +86,41 @@ fun AnalyzerScreen() {
                     busy = false
                 }
             },
-            enabled = !busy,
+            enabled = !busy && !aiBusy,
             colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black)
         ) { Text(if (busy) "Analyzing..." else "Analyze") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                if (code.isBlank()) { aiResult = "Please paste some code first."; return@Button }
+                val lang = ClientInputPolicy.normalizeAnalyzerLanguage(language)
+                    .getOrElse { e ->
+                        aiResult = e.message ?: "Unsupported language."
+                        return@Button
+                    }
+                aiBusy = true
+                aiResult = "AI review in progress (uses your configured AI provider)..."
+                scope.launch {
+                    val settings = repo.loadSettings()
+                    val r = repo.analyzeAi(settings, code, lang, null)
+                    aiResult = r.fold(onSuccess = { resp ->
+                        "${resp.aiSummary}\n\n— AI review by ${resp.provider}/${resp.model} • Report ID: ${resp.reportId ?: "-"}"
+                    }, onFailure = { e -> "AI review failed: ${e.message}\nCheck backend URL/API key/provider in Settings." })
+                    aiBusy = false
+                }
+            },
+            enabled = !busy && !aiBusy,
+            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+        ) { Text(if (aiBusy) "AI reviewing..." else "AI Review (add-on)") }
         Spacer(Modifier.height(16.dp))
         Text("Result", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
         Spacer(Modifier.height(8.dp))
         Text(result, style = MaterialTheme.typography.bodyMedium)
+        aiResult?.let {
+            Spacer(Modifier.height(16.dp))
+            Text("AI Review", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }

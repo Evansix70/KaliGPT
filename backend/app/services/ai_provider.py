@@ -52,6 +52,49 @@ provider_catalog = provider_catalogs
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
 MAX_CONTEXT_CHARS = 60000
 
+# ---- AI code review (F4) ----
+# The code excerpt sent upstream is redacted and hard-bounded so a pasted file
+# can neither leak credentials nor blow the context window.
+AI_REVIEW_MAX_CODE_CHARS = 8000
+AI_REVIEW_MAX_FINDINGS = 25
+AI_REVIEW_MAX_TOKENS = 700
+
+
+def ai_review_messages(*, code: str, language: str, findings) -> list[dict]:
+    """Build the chat messages for an AI-augmented code review.
+
+    Uses the shared defensive system prompt (never client-controlled) and a
+    single user turn containing a redacted, truncated excerpt plus the
+    rule-based findings. ChatMessage validation bounds each message size.
+    """
+    from ..models import ChatMessage
+    from .analyzer import redact_secrets as redact_code
+
+    excerpt = redact_code(code)[:AI_REVIEW_MAX_CODE_CHARS]
+    if len(code) > AI_REVIEW_MAX_CODE_CHARS:
+        excerpt += "\n... (truncated)"
+
+    finding_lines: list[str] = []
+    for f in findings[:AI_REVIEW_MAX_FINDINGS]:
+        loc = f" (line {f.line})" if f.line else ""
+        finding_lines.append(f"- [{f.severity}]{loc} {f.message} [{f.rule_id}]")
+    findings_text = "\n".join(finding_lines) or "(none)"
+
+    user_content = (
+        "Review the following code excerpt for defensive security improvements "
+        "and produce a prioritized remediation plan.\n\n"
+        f"Language: {language}\n"
+        f"Static findings from rule-based analysis:\n{findings_text}\n\n"
+        f"Code excerpt (secrets redacted, truncated to {AI_REVIEW_MAX_CODE_CHARS} chars):\n"
+        f"{excerpt}\n\n"
+        "Respond with: (1) a short prioritized list of the most important issues, "
+        "(2) concrete remediation steps for each, and (3) a one-line verdict. "
+        "Stay defensive; do not provide exploit instructions."
+    )
+    return [
+        ChatMessage(role="user", content=user_content),
+    ]
+
 
 def _system_for(language: str) -> str:
     return DEFENSIVE_SYSTEM_PROMPT.get(language, DEFENSIVE_SYSTEM_PROMPT["en"])

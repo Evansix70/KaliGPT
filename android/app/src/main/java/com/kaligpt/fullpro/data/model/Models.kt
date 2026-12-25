@@ -94,6 +94,17 @@ data class AnalyzeResponseDto(
 )
 
 @Serializable
+data class AiAnalyzeResponseDto(
+    val language: String = "",
+    val summary: String = "",
+    val findings: List<FindingDto> = emptyList(),
+    @SerialName("ai_summary") val aiSummary: String = "",
+    val provider: String = "",
+    val model: String = "",
+    @SerialName("report_id") val reportId: String? = null
+)
+
+@Serializable
 data class ScanRequestDto(
     val url: String,
     val authorized: Boolean,

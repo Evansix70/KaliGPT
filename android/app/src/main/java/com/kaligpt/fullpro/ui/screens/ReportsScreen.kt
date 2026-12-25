@@ -66,8 +66,18 @@ fun ReportsScreen() {
             val r = repo.reports(s)
             r.onSuccess {
                 items = it
+                repo.saveCachedReports(it)
                 status = if (it.isEmpty()) "No reports yet." else "${it.size} report(s) loaded. Tap a report for details."
-            }.onFailure { e -> status = "Error: ${e.message}" }
+            }.onFailure { e ->
+                // Offline fallback: show the last successfully fetched list.
+                val cached = repo.loadCachedReports()
+                if (cached.isNotEmpty()) {
+                    items = cached
+                    status = "Offline: showing cached reports. ${e.message}"
+                } else {
+                    status = "Error: ${e.message}"
+                }
+            }
             busy = false
         }
     }

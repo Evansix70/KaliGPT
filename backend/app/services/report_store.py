@@ -133,9 +133,11 @@ def add_report(report_type: str, target: str, summary: str, payload: dict[str, A
     return report
 
 
-def list_reports(limit: int = 100) -> List[Report]:
+def list_reports(limit: int = 100, type_filter: Optional[str] = None) -> List[Report]:
     with _lock:
         items = _load_all()
+    if type_filter is not None:
+        items = [it for it in items if it.get("type") == type_filter]
     out: List[Report] = []
     for item in items[: max(0, limit)]:
         try:

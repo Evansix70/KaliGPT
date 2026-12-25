@@ -81,6 +81,7 @@ KaliGPT FULL PRO is a **defensive** cybersecurity AI assistant for Android. It h
   - `GET /health` — health check.
   - `POST /api/v1/chat` — chat completion (messages, language, provider, model).
   - `POST /api/v1/analyze` — static code analysis (language, code) -> findings.
+  - `POST /api/v1/analyze/ai` — rule findings + AI-generated prioritized remediation summary (F4).
   - `POST /api/v1/scan` — authorized web security checks (url, authorized=true).
   - `GET /api/v1/reports` — list reports.
   - `GET /api/v1/reports/{id}` — report detail.
@@ -153,6 +154,7 @@ Authorized, non-intrusive checks only:
 - **F2 (initial polish)**: Stream provider/model metadata + single-line SSE errors, model name validation, dedup-before-scoring in the scanner, live settings refresh in Chat, and safe report sharing. ✅
 - **F2 — AI INTEGRATION**: Cached live provider/model catalog (`/api/v1/models`, enriched `/api/v1/config`), structured secret-redacted error taxonomy across HTTP/SSE, context/token limits, `X-RateLimit-*` quota headers, production fail-closed auth, catalog-driven Settings, Stop/cancel streaming, and manual live smoke script. ✅
 - **F3 — HYGIENE & DATA LIFECYCLE**: HTTP security headers middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, HSTS in production) on every response including 429s, report deletion (`DELETE /api/v1/reports/{id}`, `DELETE /api/v1/reports` for a full privacy wipe) with Android delete/delete-all UI and confirmation dialog, throttled forced catalog refresh (one upstream call per 60s process-wide), and human-readable report details (findings with severity/line instead of raw JSON). ✅
+- **F4 — AI PLATFORM PROFESSIONALIZATION**: AI-augmented code review (`POST /api/v1/analyze/ai` — rule findings + prioritized AI remediation plan, secrets redacted and code excerpt hard-bounded at 8000 chars before leaving the server, capped at 700 max_tokens, chat rate bucket), observability (`/health` version/uptime/provider status/reports_count; SSE `: keepalive` comment frames every 15s during provider silence — invisible to existing clients), report type filter (`GET /api/v1/reports?type=scan|analyze`, backwards-compatible without the parameter), Android "AI Review" button in Analyzer, and an encrypted offline reports cache (last 100 reports, shown with an offline banner when the backend is unreachable). ✅
 
 ## 7. Non-goals (explicit)
 

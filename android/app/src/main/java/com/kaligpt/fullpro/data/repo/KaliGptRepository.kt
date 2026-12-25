@@ -4,6 +4,7 @@ import android.content.Context
 import com.kaligpt.fullpro.data.api.ApiClient
 import com.kaligpt.fullpro.data.api.ApiErrorParser
 import com.kaligpt.fullpro.data.api.ApiFailure
+import com.kaligpt.fullpro.data.model.AiAnalyzeResponseDto
 import com.kaligpt.fullpro.data.model.AnalyzeRequestDto
 import com.kaligpt.fullpro.data.model.AnalyzeResponseDto
 import com.kaligpt.fullpro.data.model.ChatMessageDto
@@ -41,6 +42,8 @@ class KaliGptRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private var historyStore: PrefStore? = null
     private var historyError: String? = null
+    private var reportsCacheStore: PrefStore? = null
+    private var reportsCacheError: String? = null
 
     /** Non-null when encrypted storage is unavailable; no secrets are stored in plaintext. */
     val storageError: String? get() = store.storageError ?: historyError
@@ -97,6 +100,36 @@ class KaliGptRepository(private val context: Context) {
             historyError = null
         } catch (e: Exception) {
             historyError = "Could not clear encrypted chat history: ${e.message}"
+        }
+    }
+
+    /** Encrypted local cache of the most recent reports list (offline fallback). */
+    private fun reportsCache(): PrefStore? {
+        reportsCacheStore?.let { return it }
+        return try {
+            val opened = SecurePrefs.open(context, SecurePrefs.REPORTS_CACHE_NAME)
+            reportsCacheStore = opened
+            reportsCacheError = null
+            opened
+        } catch (e: Exception) {
+            reportsCacheError = e.message ?: "Encrypted reports cache is unavailable."
+            null
+        }
+    }
+
+    fun loadCachedReports(): List<ReportDto> {
+        val raw = reportsCache()?.getString(KEY_REPORTS, null) ?: return emptyList()
+        return decodeReports(raw)
+    }
+
+    fun saveCachedReports(reports: List<ReportDto>) {
+        val p = reportsCache() ?: return
+        try {
+            p.putString(KEY_REPORTS, encodeReports(reports))
+            p.apply()
+            reportsCacheError = null
+        } catch (e: Exception) {
+            reportsCacheError = "Could not save encrypted reports cache: ${e.message}"
         }
     }
 
@@ -224,6 +257,11 @@ class KaliGptRepository(private val context: Context) {
             call { ApiClient.get(settings).analyze(AnalyzeRequestDto(code = code, language = language, filename = filename)) }
         }
 
+    suspend fun analyzeAi(settings: AppSettings, code: String, language: String, filename: String?): Result<AiAnalyzeResponseDto> =
+        withContext(Dispatchers.IO) {
+            call { ApiClient.get(settings).analyzeAi(AnalyzeRequestDto(code = code, language = language, filename = filename)) }
+        }
+
     suspend fun scan(settings: AppSettings, url: String): Result<ScanResponseDto> =
         withContext(Dispatchers.IO) {
             call { ApiClient.get(settings).scan(ScanRequestDto(url = url, authorized = true)) }
@@ -265,13 +303,28 @@ class KaliGptRepository(private val context: Context) {
 
     companion object {
         private const val KEY_CHAT = "chat_history"
+        private const val KEY_REPORTS = "reports_cache"
         private const val MAX_HISTORY = 60
+        private const val MAX_CACHED_REPORTS = 100
         const val MAX_MESSAGE_CHARS = 20000
         private const val MAX_REQUEST_MESSAGES = 20
         private val HISTORY_JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
         fun trimHistory(messages: List<ChatMessageDto>): List<ChatMessageDto> =
             if (messages.size > MAX_HISTORY) messages.takeLast(MAX_HISTORY) else messages
+
+        fun encodeReports(reports: List<ReportDto>): String =
+            HISTORY_JSON.encodeToString(trimReports(reports))
+
+        fun decodeReports(raw: String): List<ReportDto> =
+            try {
+                HISTORY_JSON.decodeFromString<List<ReportDto>>(raw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+        fun trimReports(reports: List<ReportDto>): List<ReportDto> =
+            if (reports.size > MAX_CACHED_REPORTS) reports.take(MAX_CACHED_REPORTS) else reports
 
         /** Drops local/blank/error entries and enforces backend field limits so
          * saved history never poisons future AI requests or triggers HTTP 422. */

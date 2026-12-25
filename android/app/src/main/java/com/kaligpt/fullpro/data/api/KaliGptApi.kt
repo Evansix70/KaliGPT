@@ -1,5 +1,6 @@
 package com.kaligpt.fullpro.data.api
 
+import com.kaligpt.fullpro.data.model.AiAnalyzeResponseDto
 import com.kaligpt.fullpro.data.model.AnalyzeRequestDto
 import com.kaligpt.fullpro.data.model.AnalyzeResponseDto
 import com.kaligpt.fullpro.data.model.ChatRequestDto
@@ -43,6 +44,9 @@ interface KaliGptApi {
 
     @POST("api/v1/analyze")
     suspend fun analyze(@Body body: AnalyzeRequestDto): AnalyzeResponseDto
+
+    @POST("api/v1/analyze/ai")
+    suspend fun analyzeAi(@Body body: AnalyzeRequestDto): AiAnalyzeResponseDto
 
     @POST("api/v1/scan")
     suspend fun scan(@Body body: ScanRequestDto): ScanResponseDto

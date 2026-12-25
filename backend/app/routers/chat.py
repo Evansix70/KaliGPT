@@ -27,6 +27,11 @@ from ..services.model_catalog import (
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
 
+# Idle SSE connections are dropped by some proxies/load balancers (free-tier
+# hosts). A comment frame every HEARTBEAT_SECONDS keeps the connection alive;
+# clients that only read `data:` lines ignore comment frames by spec.
+HEARTBEAT_SECONDS = 15.0
+
 
 def _error_response(err: AiError) -> JSONResponse:
     """Structured error body (both `error` and legacy `detail`) with secret redaction."""
@@ -108,17 +113,49 @@ async def chat_stream(req: ChatRequest):
         return _error_response(e)
 
     async def gen():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def produce() -> None:
+            """Feed upstream deltas/done/error into the queue.
+
+            Runs as a task so cancelling it (client disconnect) propagates
+            CancelledError through the async-for, deterministically closing the
+            upstream httpx stream via its `async with` cleanup.
+            """
+            try:
+                async for delta in chat_completion_stream(
+                    req.messages,
+                    provider=provider,
+                    model=model,
+                    language=req.language,
+                    temperature=req.temperature,
+                    max_tokens=req.max_tokens,
+                ):
+                    await queue.put(("delta", delta))
+                await queue.put(("done", None))
+            except Exception as e:  # CancelledError is BaseException, passes through
+                await queue.put(("error", e))
+
+        producer = asyncio.create_task(produce())
         try:
-            async for delta in chat_completion_stream(
-                req.messages,
-                provider=provider,
-                model=model,
-                language=req.language,
-                temperature=req.temperature,
-                max_tokens=req.max_tokens,
-            ):
-                yield _sse({"delta": delta})
-            yield _sse({"done": True, "provider": provider, "model": model})
+            while True:
+                try:
+                    kind, value = await asyncio.wait_for(
+                        queue.get(), timeout=HEARTBEAT_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    # SSE comment frame: proxies stay connected; existing
+                    # clients ignore lines that do not start with `data:`.
+                    yield ": keepalive\n\n"
+                    continue
+                if kind == "delta":
+                    if value:
+                        yield _sse({"delta": value})
+                elif kind == "done":
+                    yield _sse({"done": True, "provider": provider, "model": model})
+                    break
+                else:
+                    raise value
         except asyncio.CancelledError:
             raise  # client disconnected / Stop pressed; close upstream stream cleanly
         except Exception as e:
@@ -126,6 +163,8 @@ async def chat_stream(req: ChatRequest):
                 f"Chat failed ({type(e).__name__}): {redact_secrets(str(e))}"
             )
             yield _sse({"error": err.as_dict(), "type": err.code.lower()})
+        finally:
+            producer.cancel()
 
     return StreamingResponse(
         gen(),

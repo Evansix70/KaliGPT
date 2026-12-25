@@ -83,3 +83,10 @@ This project is built incrementally. See `docs/ARCHITECTURE.md` for the full pla
 - Reports can be deleted: `DELETE /api/v1/reports/{id}` removes one; `DELETE /api/v1/reports` wipes all history. The Android Reports screen has per-report Delete plus a confirmed Delete-all.
 - Forced catalog refreshes (`GET /api/v1/models?refresh=true`) are throttled to one upstream call per 60 seconds process-wide, so clients cannot hammer provider catalog APIs on free-tier deployments.
 - Android report details render findings with severity/line/rule instead of raw JSON.
+
+## F4 — AI platform professionalization
+
+- **AI Review** (`POST /api/v1/analyze/ai`): combines the existing rule-based findings with an AI-generated prioritized remediation plan. The code excerpt is **redacted for secrets and hard-bounded at 8000 characters** before it is sent upstream; responses are capped at 700 tokens. Shares the chat rate-limit bucket (30/min), never the general one. The Android Analyzer has an "AI Review (add-on)" button that renders the plan alongside the rule findings.
+- **Observability**: `/health` now also reports `version`, `uptime_seconds`, per-provider `configured` status, and `reports_count` — all additive fields. Chat streams emit SSE comment keepalive frames (`: keepalive`) every 15 seconds during provider silence so free-tier proxies do not drop idle connections; existing clients ignore comment frames by spec.
+- **Report filtering**: `GET /api/v1/reports?type=scan|analyze` (optional; without the parameter the behavior is identical to before, enforced by a regression test).
+- **Offline reports cache**: the Android app stores the last 100 fetched reports in `EncryptedSharedPreferences` and shows them with an offline banner when the backend is unreachable — no plaintext fallback.
