@@ -129,4 +129,59 @@ class ToolPolicyTest {
         assertTrue(categories.contains("Network Recon"))
         assertTrue(categories.contains("Web Server"))
     }
+
+    @Test
+    fun booleanSwitchFlagsAreEmittedOnlyOnce() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(nmap, mapOf("positional:target" to "10.10.10.5"))
+        assertTrue(check.allowed)
+        assertEquals(1, check.argv.count { it == "-sT" })
+        assertFalse(check.argv.contains("-Pn"))
+
+        val sqlmap = ToolRegistry.byId("sqlmap")!!
+        val sql = ToolPolicy.evaluate(sqlmap, mapOf("--url" to "https://lab.local/page?id=1"))
+        assertTrue(sql.allowed)
+        assertEquals(1, sql.argv.count { it == "--batch" })
+    }
+
+    @Test
+    fun theHarvesterSourceUsesStrictAllowlist() {
+        val harvester = ToolRegistry.byId("theHarvester")!!
+        val ok = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local"))
+        assertTrue(ok.allowed)
+        assertTrue(ok.argv.contains("-b"))
+        assertTrue(ok.argv.contains("crtsh"))
+
+        val allowed = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local", "-b" to "bing"))
+        assertTrue(allowed.allowed)
+
+        val injected = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local", "-b" to "crtsh; id"))
+        assertFalse(injected.allowed)
+        assertFalse(harvester.requiresLabScope)
+    }
+
+    @Test
+    fun everyRegisteredToolCanBuildArgvFromStructuredFields() {
+        // Mirrors TerminalScreen's structured-field mapping: no raw shell strings.
+        val selectionsById = mapOf(
+            "nmap" to mapOf("positional:target" to "10.10.10.5", "-p" to "1-1000"),
+            "whatweb" to mapOf("positional:target" to "https://lab.local"),
+            "nikto" to mapOf("-h" to "https://lab.local"),
+            "gobuster" to mapOf("positional:mode" to "dir", "-u" to "https://lab.local", "-w" to "wordlists/common.txt"),
+            "dnsenum" to mapOf("positional:domain" to "lab.local"),
+            "sslscan" to mapOf("positional:target" to "10.10.10.5:443"),
+            "sqlmap" to mapOf("--url" to "https://lab.local/page?id=1"),
+            "theHarvester" to mapOf("-d" to "lab.local")
+        )
+        for (spec in ToolRegistry.tools) {
+            val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
+            val check = ToolPolicy.evaluate(spec, inputs)
+            assertTrue("${spec.id}: ${check.reason}", check.allowed)
+            assertTrue("${spec.id}: empty argv", check.argv.isNotEmpty())
+            assertTrue(
+                "${spec.id}: shell metacharacter in argv",
+                check.argv.none { it.contains(Regex("[;|&$`><\\\\\"']")) }
+            )
+        }
+    }
 }

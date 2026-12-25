@@ -178,7 +178,7 @@ fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             "Tier A: native Termux packages. Tier B: run inside proot-distro Kali (rootless). Tier C: external Linux lab over SSH (required for SQLMap). " +
-                "Every run is validated against the tool's argument allowlist AND the active lab's scope.",
+                "Every run is validated against the tool's argument allowlist; lab-scoped tools additionally require an active confirmed lab.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )

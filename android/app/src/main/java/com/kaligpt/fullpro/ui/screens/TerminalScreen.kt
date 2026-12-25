@@ -186,12 +186,16 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             status = "Blocked by tool policy: ${policy.reason}"
             return
         }
+        if (spec.tier == com.kaligpt.fullpro.data.tools.ToolTier.C) {
+            status = "Tier C tools require an external SSH lab; remote dispatch is not configured on this device."
+            return
+        }
         val id = ToolProcessManager.newRunId()
         ToolProcessManager.prepareRun(id, toolId)?.let {
             status = it
             return
         }
-        when (val d = ToolProcessManager.start(context, id, toolId, policy.argv)) {
+        when (val d = ToolProcessManager.start(context, id, toolId, policy.argv, spec.tier)) {
             is ToolProcessManager.Dispatch.Failed -> {
                 status = d.reason
                 return

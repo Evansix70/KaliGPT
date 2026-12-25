@@ -18,7 +18,8 @@ object ToolPolicy {
 
     data class Check(val allowed: Boolean, val argv: List<String>, val reason: String?)
 
-    private val HOST_RE = Regex("^[A-Za-z0-9._-]{1,253}$")
+    // Host or host:port (sslscan accepts host:port; LabScope reduces both to host).
+    private val HOST_RE = Regex("^[A-Za-z0-9._-]{1,253}(:[0-9]{1,5})?$")
     private val DOMAIN_RE = Regex("^(?!-)[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63})+$")
     // Query strings (e.g. sqlmap --url "https://lab.local/page?id=1") are allowed
     // with a strict character class; shell metacharacters (; | $ ` < > spaces quotes)
@@ -82,8 +83,11 @@ object ToolPolicy {
     private fun argKey(arg: com.kaligpt.fullpro.data.tools.ToolArgSpec): String =
         if (arg.flag.isNotEmpty()) arg.flag else "positional:${arg.name}"
 
-    private fun validateHost(v: String): Boolean =
-        HOST_RE.matches(v) && !v.contains("..") && !v.startsWith(".")
+    private fun validateHost(v: String): Boolean {
+        if (!HOST_RE.matches(v) || v.contains("..") || v.startsWith(".")) return false
+        val port = v.substringAfterLast(':', "").ifBlank { return true }.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
 
     private fun validateUrl(v: String): Boolean =
         URL_RE.matches(v) && !v.contains("..") && !v.split("/").any { it == ".." }

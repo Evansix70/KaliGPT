@@ -2,6 +2,7 @@ package com.kaligpt.fullpro.termux
 
 import android.content.Context
 import android.content.Intent
+import com.kaligpt.fullpro.data.tools.ToolTier
 import java.io.File
 
 /**
@@ -34,6 +35,7 @@ object ToolProcessManager {
     private const val TERMUX_PREFIX = "/data/data/com.termux/files/usr"
     private const val TERMUX_HOME = "/data/data/com.termux/files/home"
     const val RUNNER_PATH = "$TERMUX_HOME/kaligpt/bin/kaligpt-runner.sh"
+    const val DEFAULT_PROOT_DISTRO = "kali"
 
     // Public shared storage: readable by the app and writable by Termux.
     const val SHARED_ROOT = "/sdcard/Documents/KaliGPT"
@@ -106,10 +108,20 @@ object ToolProcessManager {
 
     /**
      * Dispatch a validated tool run to Termux. [argv] comes from ToolPolicy —
-     * it has already passed allowlist validation.
+     * it has already passed allowlist validation. Tier B tools are launched
+     * inside proot-distro Kali rootless via the runner's --proot option.
      */
-    fun start(context: Context, runId: String, toolId: String, argv: List<String>): Dispatch {
-        val args = mutableListOf("run", runId, toolId) + argv
+    fun start(
+        context: Context,
+        runId: String,
+        toolId: String,
+        argv: List<String>,
+        tier: ToolTier = ToolTier.A
+    ): Dispatch {
+        val args = mutableListOf("run", runId)
+        if (tier == ToolTier.B) args.addAll(listOf("--proot", DEFAULT_PROOT_DISTRO))
+        args.add(toolId)
+        args.addAll(argv)
         return dispatch(context, args)
     }
 

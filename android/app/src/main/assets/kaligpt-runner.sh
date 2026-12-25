@@ -17,7 +17,9 @@
 # Requires `termux-setup-storage` (shared storage permission) on first use.
 #
 # Subcommands:
-#   run   <id> <executable> [args...]   execute and record
+#   run   <id> [--proot <distro>] <executable> [args...]
+#                                        execute and record (Tier A native,
+#                                        Tier B inside proot-distro Kali)
 #   stop  <id>                           TERM then KILL the recorded PID
 #   status <id>                          print status line
 #   ping                                 liveness probe (prints PONG)
@@ -40,6 +42,22 @@ now() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 valid_id() {
     case "${1:-}" in
         ""|*/*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# Proot distro names and executable names are strict single tokens: no paths,
+# no shell metacharacters, no traversal.
+valid_token() {
+    case "${1:-}" in
+        ""|*/*|*..*|*[!A-Za-z0-9._+-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+valid_distro() {
+    case "${1:-}" in
+        ""|*/*|*[!A-Za-z0-9_-]*) return 1 ;;
         *) return 0 ;;
     esac
 }
@@ -101,30 +119,59 @@ if [ "${1:-}" = "stop" ]; then
     exit 0
 fi
 
-# ---- run <id> <executable> [args...] --------------------------------------
+# ---- run <id> [--proot <distro>] <executable> [args...] -------------------
 if [ "${1:-}" = "run" ]; then
     id="${2:?id required}"
-    executable="${3:?executable required}"
-    shift 3
+    shift 2
     valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
 
-    # The executable must be an absolute path or resolve inside Termux $PREFIX.
+    proot_distro=""
+    if [ "${1:-}" = "--proot" ]; then
+        proot_distro="${2:?distro required}"
+        valid_distro "$proot_distro" || {
+            echo "REFUSED_INVALID_DISTRO" >&2
+            write_status "$id" "FAILED" 64
+            exit 64
+        }
+        shift 2
+    fi
+
+    executable="${1:?executable required}"
+    shift 1
+    valid_token "$executable" || {
+        echo "REFUSED_INVALID_EXECUTABLE" >&2
+        write_status "$id" "FAILED" 64
+        exit 64
+    }
+
     # The app-side ToolPolicy already validated argv; this is defense in depth:
     # reject shell wrappers outright so nothing can re-interpret arguments.
     case "$executable" in
-        */bin/bash|*/bin/sh|*/bin/dash|*/bin/zsh|*/bin/env|*/bin/eval)
+        bash|sh|dash|zsh|env|eval|proot-distro)
             echo "REFUSED_SHELL_WRAPPER" >&2
             write_status "$id" "FAILED" 126
             exit 126
             ;;
     esac
 
-    # Resolve through PATH for tool names like "nmap" (safe: no eval).
-    resolved="$(command -v "$executable" 2>/dev/null || true)"
-    if [ -z "$resolved" ] || [ ! -x "$resolved" ]; then
-        echo "TOOL_NOT_FOUND: $executable" >&2
-        write_status "$id" "FAILED" 127
-        exit 127
+    cmd=()
+    if [ -n "$proot_distro" ]; then
+        launcher="$(command -v proot-distro 2>/dev/null || true)"
+        if [ -z "$launcher" ] || [ ! -x "$launcher" ]; then
+            echo "PROOT_DISTRO_NOT_FOUND: install proot-distro and Kali rootless in Termux" >&2
+            write_status "$id" "FAILED" 127
+            exit 127
+        fi
+        cmd=("$launcher" "login" "$proot_distro" "--" "$executable")
+    else
+        # Resolve through PATH for tool names like "nmap" (safe: no eval).
+        resolved="$(command -v "$executable" 2>/dev/null || true)"
+        if [ -z "$resolved" ] || [ ! -x "$resolved" ]; then
+            echo "TOOL_NOT_FOUND: $executable" >&2
+            write_status "$id" "FAILED" 127
+            exit 127
+        fi
+        cmd=("$resolved")
     fi
 
     if [ ! -w "$RUNS_DIR" ]; then
@@ -135,11 +182,11 @@ if [ "${1:-}" = "run" ]; then
 
     log="$RUNS_DIR/$id.log"
     : > "$log"
-    printf 'tool=%s\nstarted_at=%s\n' "${executable##*/}" "$(now)" > "$RUNS_DIR/$id.meta"
+    printf 'tool=%s\nstarted_at=%s\n' "$executable" "$(now)" > "$RUNS_DIR/$id.meta"
     write_status "$id" "RUNNING"
 
     # Run the tool with a clean argv; tee to the log with a size cap.
-    "$resolved" "$@" >> "$log" 2>&1 &
+    "${cmd[@]}" "$@" >> "$log" 2>&1 &
     child=$!
     echo "$child" > "$RUNS_DIR/$id.pid"
 
