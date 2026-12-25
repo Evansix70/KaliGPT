@@ -20,7 +20,12 @@ object ToolPolicy {
 
     private val HOST_RE = Regex("^[A-Za-z0-9._-]{1,253}$")
     private val DOMAIN_RE = Regex("^(?!-)[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63})+$")
-    private val URL_RE = Regex("^https?://[A-Za-z0-9._:-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+    // Query strings (e.g. sqlmap --url "https://lab.local/page?id=1") are allowed
+    // with a strict character class; shell metacharacters (; | $ ` < > spaces quotes)
+    // remain impossible by construction. No shell ever interprets this argv.
+    private val URL_RE = Regex(
+        "^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?(\\?[A-Za-z0-9._~%+=&]*)?$"
+    )
     private val PORT_RANGE_RE = Regex("^[0-9]{1,5}(-[0-9]{1,5})?$")
     private val NUMBER_RE = Regex("^[0-9]{1,3}$")
     private val WORDLIST_RE = Regex("^[A-Za-z0-9_./-]+$")
