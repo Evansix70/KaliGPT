@@ -34,6 +34,7 @@ import com.kaligpt.fullpro.ui.theme.BgTertiary
 import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.MonoFamily
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import com.kaligpt.fullpro.termux.ToolProcessManager
 import com.kaligpt.fullpro.util.TermuxCommandPolicy
 
 private enum class TermuxLaunchResult { SENT, OPENED_MANUALLY, FAILED }
@@ -141,7 +142,7 @@ fun TermuxScreen() {
         Text("KaliGPT Runner (required for Toolkit tool execution)", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Installs kaligpt-runner.sh into ~/kaligpt/bin. The runner executes ONLY validated tool argv (never shell strings), writes live output to ~/kaligpt/runs/<id>.log and enforces a 1MB log cap.",
+            "Installs kaligpt-runner.sh into ~/kaligpt/bin. Live logs/status are exchanged via /sdcard/Documents/KaliGPT/runs (run 'termux-setup-storage' in Termux first). The runner executes ONLY validated tool argv (never shell strings) and enforces a 1MB log cap.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
@@ -160,37 +161,42 @@ fun TermuxScreen() {
     }
 }
 
-/** Installs the KaliGPT runner into Termux: copies the bundled asset to
- * ~/kaligpt/bin via a single fixed-argv dispatch (mkdir -p; cp; chmod).
- * The runner itself is what executes validated tool argv later. */
+/**
+ * Installs the KaliGPT runner into Termux using public shared storage as the
+ * hand-off channel (the two apps have different Android UIDs, so Termux cannot
+ * read the app's private filesDir).
+ *
+ * The script is staged to /sdcard/Documents/KaliGPT/kaligpt-runner.sh, then a
+ * single FIXED install command (no user input) copies it into Termux home and
+ * verifies it with `ping`. The runner itself executes validated tool argv.
+ */
 private fun installRunner(context: android.content.Context): String {
     val termuxHome = "/data/data/com.termux/files/home"
+    val shared = ToolProcessManager.SHARED_ROOT
     return try {
-        // Stage the runner asset into app files, then have Termux copy it home.
-        val staged = java.io.File(context.filesDir, "kaligpt-runner.sh")
+        ToolProcessManager.transportHealth()?.let { return it }
+        val staged = java.io.File(ToolProcessManager.SHARED_RUNNER_ASSET)
         context.assets.open("kaligpt-runner.sh").use { input ->
             staged.outputStream().use { output -> input.copyTo(output) }
         }
+        val installScript = """
+            mkdir -p "$HOME/kaligpt/bin" "$shared/runs" &&
+            cp "$shared/kaligpt-runner.sh" "$HOME/kaligpt/bin/kaligpt-runner.sh" &&
+            chmod 700 "$HOME/kaligpt/bin/kaligpt-runner.sh" &&
+            "$HOME/kaligpt/bin/kaligpt-runner.sh" ping
+        """.trimIndent()
         val intent = Intent().apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")
             action = "com.termux.RUN_COMMAND"
             putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-            putExtra(
-                "com.termux.RUN_COMMAND_ARGUMENTS",
-                arrayOf(
-                    "-c",
-                    "mkdir -p $termuxHome/kaligpt/bin $termuxHome/kaligpt/runs && " +
-                        "cp ${staged.absolutePath} $termuxHome/kaligpt/bin/kaligpt-runner.sh && " +
-                        "chmod 700 $termuxHome/kaligpt/bin/kaligpt-runner.sh"
-                )
-            )
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", installScript))
             putExtra("com.termux.RUN_COMMAND_WORKDIR", termuxHome)
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
         }
         context.startForegroundService(intent)
-        "Runner install dispatched to Termux. Verify with 'bash ~/kaligpt/bin/kaligpt-runner.sh ping'."
+        "Runner install dispatched. In Termux run 'termux-setup-storage' (grant storage access) once, then use Check Runner / Terminal."
     } catch (e: Exception) {
-        "Runner install failed: ${e.message ?: e.javaClass.simpleName}"
+        "Runner install failed: ${e.message ?: e.javaClass.simpleName}. Grant the READ_EXTERNAL_STORAGE permission and allow 'Allow external apps' in Termux."
     }
 }
 

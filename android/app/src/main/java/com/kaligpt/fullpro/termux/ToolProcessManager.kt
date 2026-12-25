@@ -1,23 +1,25 @@
 package com.kaligpt.fullpro.termux
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
-import android.os.IBinder
 import java.io.File
 
 /**
  * Dispatches tool runs to Termux via the RUN_COMMAND intent and tracks them
- * through the kaligpt-runner.sh file protocol (log/pid/status under
- * $HOME/kaligpt/runs). This class NEVER builds shell strings: it sends the
- * runner an argv array only.
+ * through the kaligpt-runner.sh file protocol.
+ *
+ * The app and Termux run under DIFFERENT Android UIDs, so Termux private
+ * storage (/data/data/com.termux/...) is not readable here. The live log,
+ * status, meta and pid files therefore live in public shared storage
+ * (/sdcard/Documents/KaliGPT/runs), created by this app and written by the
+ * runner (which requires `termux-setup-storage`). This class NEVER builds
+ * shell strings from user input: it sends the runner an argv array only.
  *
  * Run lifecycle:
- *   start()  -> dispatch "run <id> <tool> <args...>", poll <id>.log
- *   stop()   -> dispatch "stop <id>" (TERM then KILL by runner)
- *   status() -> dispatch "status <id>" synchronously is not possible via
- *               intent, so we read <id>.status files directly instead.
+ *   prepareRun() -> create <id>.status ("DISPATCHED") and empty <id>.log
+ *   start()      -> dispatch "run <id> <tool> <args...>", poll <id>.log
+ *   stop()       -> dispatch "stop <id>" (TERM then KILL by runner)
+ *   status()     -> read <id>.status directly from shared storage
  */
 object ToolProcessManager {
 
@@ -29,11 +31,18 @@ object ToolProcessManager {
     private const val EXTRA_WORKDIR = "com.termux.RUN_COMMAND_WORKDIR"
     private const val EXTRA_BACKGROUND = "com.termux.RUN_COMMAND_BACKGROUND"
 
-    // Termux paths (fixed, same UID so the app can read these files directly).
     private const val TERMUX_PREFIX = "/data/data/com.termux/files/usr"
     private const val TERMUX_HOME = "/data/data/com.termux/files/home"
-    private const val RUNNER_PATH = "$TERMUX_HOME/kaligpt/bin/kaligpt-runner.sh"
-    private const val RUNS_DIR = "$TERMUX_HOME/kaligpt/runs"
+    const val RUNNER_PATH = "$TERMUX_HOME/kaligpt/bin/kaligpt-runner.sh"
+
+    // Public shared storage: readable by the app and writable by Termux.
+    const val SHARED_ROOT = "/sdcard/Documents/KaliGPT"
+    const val SHARED_RUNNER_ASSET = "$SHARED_ROOT/kaligpt-runner.sh"
+    const val RUNS_DIR = "$SHARED_ROOT/runs"
+
+    /** Injection point for pure-JVM unit tests; null in production. */
+    @Volatile internal var runsDirOverride: File? = null
+    private fun runsDir(): File = runsDirOverride ?: File(RUNS_DIR)
 
     sealed class RunState {
         object Dispatched : RunState()
@@ -52,6 +61,48 @@ object ToolProcessManager {
 
     fun newRunId(): String =
         "r" + System.currentTimeMillis().toString(36) + "-" + (0..999).random().toString(36)
+
+    /** Verify the shared runs directory is creatable/writable by this app. */
+    fun transportHealth(): String? {
+        return try {
+            val dir = runsDir()
+            if (!dir.exists() && !dir.mkdirs()) return "Cannot create $RUNS_DIR (storage permission denied)."
+            val probe = File(runsDir(), ".kaligpt-probe")
+            if (!probe.exists() && !probe.createNewFile()) return "Cannot write to $RUNS_DIR."
+            probe.delete()
+            null
+        } catch (e: Exception) {
+            "Shared run storage unavailable: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * Pre-create the run's status/log files in shared storage before dispatch.
+     * This makes the status visible immediately (DISPATCHED) and ensures the
+     * files are created by this app's UID so later reads work under scoped
+     * storage; the runner then appends/writes real output to them.
+     */
+    fun prepareRun(runId: String, toolId: String): String? {
+        if (!runId.matches(Regex("^[A-Za-z0-9._-]+$"))) return "Invalid run id."
+        val problem = transportHealth()
+        if (problem != null) return problem
+        return try {
+            File(runsDir(), "$runId.log").apply { if (!exists()) createNewFile() }
+            val status = File(runsDir(), "$runId.status")
+            if (!status.exists()) status.writeText("DISPATCHED\n")
+            val meta = File(runsDir(), "$runId.meta")
+            if (!meta.exists()) {
+                meta.writeText("tool=$toolId\nstarted_at=${
+                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                        .format(java.util.Date())
+                }\n")
+            }
+            null
+        } catch (e: Exception) {
+            "Cannot prepare run files: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
 
     /**
      * Dispatch a validated tool run to Termux. [argv] comes from ToolPolicy —
@@ -92,18 +143,17 @@ object ToolProcessManager {
         }
     }
 
-    // ---- File-protocol side (readable because the app runs as the same UID
-    //      only after Termux grants it; otherwise via SAF/ContentProvider is
-    //      NOT used — these reads require RUN_COMMAND permission trust) ----
+    // ---- File-protocol side: shared public storage, real runner state ----
 
-    fun logFileFor(runId: String): File = File("$RUNS_DIR/$runId.log")
+    fun logFileFor(runId: String): File = File(runsDir(), "$runId.log")
 
     fun readStatus(runId: String): RunState {
-        val statusFile = File("$RUNS_DIR/$runId.status")
+        val statusFile = File(runsDir(), "$runId.status")
         if (!statusFile.exists()) return RunState.Unknown("no status file")
         return try {
             val parts = statusFile.readText().trim().split(Regex("\\s+"))
             when (parts.firstOrNull()) {
+                "DISPATCHED" -> RunState.Dispatched
                 "RUNNING" -> RunState.Running
                 "DONE" -> RunState.Done(parts.getOrNull(1)?.toIntOrNull() ?: 0)
                 "STOPPED" -> RunState.Stopped(parts.getOrNull(1)?.toIntOrNull() ?: 143)
@@ -123,6 +173,94 @@ object ToolProcessManager {
             if (len <= maxBytes) f.readText() else f.readText().takeLast(maxBytes)
         } catch (_: Exception) {
             ""
+        }
+    }
+
+    data class RunInfo(
+        val id: String,
+        val tool: String,
+        val startedAt: String,
+        val state: RunState,
+        val logBytes: Long
+    )
+
+    fun readMeta(runId: String): Map<String, String> {
+        val f = File(runsDir(), "$runId.meta")
+        if (!f.exists()) return emptyMap()
+        return try {
+            f.readLines()
+                .mapNotNull { line ->
+                    val idx = line.indexOf('=')
+                    if (idx <= 0) null else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                }
+                .toMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /**
+     * List known runs from the Termux runs directory, newest first.
+     * This is the process-manager view: it exposes real run state from the
+     * runner's file protocol (no fabricated/simulated processes).
+     */
+    fun listRuns(limit: Int = 20): List<RunInfo> {
+        val dir = runsDir()
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return try {
+            val ids = dir.listFiles()
+                ?.mapNotNull { f ->
+                    val name = f.name
+                    when {
+                        name.endsWith(".status") -> name.removeSuffix(".status")
+                        name.endsWith(".log") -> name.removeSuffix(".log")
+                        name.endsWith(".meta") -> name.removeSuffix(".meta")
+                        name.endsWith(".pid") -> name.removeSuffix(".pid")
+                        else -> null
+                    }
+                }
+                ?.distinct()
+                ?.filter { it.matches(Regex("^[A-Za-z0-9._-]+$")) }
+                ?: emptyList()
+
+            ids.map { id ->
+                val meta = readMeta(id)
+                val log = File(runsDir(), "$id.log")
+                val startedAt = meta["started_at"] ?: run {
+                    val mtime = when {
+                        log.exists() -> log.lastModified()
+                        File(runsDir(), "$id.status").exists() -> File(runsDir(), "$id.status").lastModified()
+                        else -> 0L
+                    }
+                    if (mtime > 0L) java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                        .format(java.util.Date(mtime)) else ""
+                }
+                RunInfo(
+                    id = id,
+                    tool = meta["tool"] ?: "unknown",
+                    startedAt = startedAt,
+                    state = readStatus(id),
+                    logBytes = if (log.exists()) log.length() else 0L
+                )
+            }
+                .sortedByDescending { it.startedAt.ifBlank { it.id } }
+                .take(limit)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun deleteRunFiles(runId: String): Boolean {
+        val safe = runId.matches(Regex("^[A-Za-z0-9._-]+$"))
+        if (!safe) return false
+        return try {
+            listOf("log", "status", "pid", "meta").all { ext ->
+                val f = File(runsDir(), "$runId.$ext")
+                !f.exists() || f.delete()
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 }

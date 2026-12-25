@@ -63,9 +63,18 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var analysis by remember { mutableStateOf<String?>(null) }
     var analyzing by remember { mutableStateOf(false) }
 
+    var runs by remember { mutableStateOf<List<ToolProcessManager.RunInfo>>(emptyList()) }
+
     LaunchedEffect(initialToolId) { toolId = initialToolId }
 
     val tool = remember(toolId) { com.kaligpt.fullpro.data.tools.ToolRegistry.byId(toolId) }
+
+    fun refreshRuns() {
+        scope.launch {
+            val list = withContext(Dispatchers.IO) { ToolProcessManager.listRuns() }
+            runs = list
+        }
+    }
 
     // Poll the run log + status while a run is active.
     LaunchedEffect(runId, running) {
@@ -74,8 +83,10 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             withContext(Dispatchers.IO) {
                 val text = ToolProcessManager.readLogTail(runId!!)
                 val state = ToolProcessManager.readStatus(runId!!)
+                val list = ToolProcessManager.listRuns()
                 withContext(Dispatchers.Main) {
                     output = text
+                    runs = list
                     when (state) {
                         is ToolProcessManager.RunState.Running -> status = "RUNNING • ${output.length} chars"
                         is ToolProcessManager.RunState.Done -> {
@@ -95,6 +106,16 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 }
             }
             delay(500)
+        }
+        refreshRuns()
+    }
+
+    // Keep process list fresh even when idle.
+    LaunchedEffect(running) {
+        while (!running) {
+            val list = withContext(Dispatchers.IO) { ToolProcessManager.listRuns() }
+            runs = list
+            delay(1500)
         }
     }
 
@@ -134,6 +155,10 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             return
         }
         val id = ToolProcessManager.newRunId()
+        ToolProcessManager.prepareRun(id, toolId)?.let {
+            status = it
+            return
+        }
         when (val d = ToolProcessManager.start(context, id, toolId, policy.argv)) {
             is ToolProcessManager.Dispatch.Failed -> {
                 status = d.reason
@@ -145,13 +170,58 @@ fun TerminalScreen(initialToolId: String = "nmap") {
         running = true
         output = ""
         status = "Dispatched to Termux..."
+        refreshRuns()
     }
 
-    fun stopRun() {
-        val id = runId ?: return
+    fun stopRun(targetRunId: String? = null) {
+        val id = targetRunId ?: runId ?: return
         when (val d = ToolProcessManager.stop(context, id)) {
             is ToolProcessManager.Dispatch.Failed -> status = d.reason
-            else -> status = "Stop requested..."
+            else -> {
+                status = "Stop requested for $id..."
+                if (id == runId) running = false
+                refreshRuns()
+            }
+        }
+    }
+
+    fun openRun(id: String) {
+        scope.launch {
+            val (text, state) = withContext(Dispatchers.IO) {
+                ToolProcessManager.readLogTail(id) to ToolProcessManager.readStatus(id)
+            }
+            runId = id
+            output = text
+            analysis = null
+            running = state is ToolProcessManager.RunState.Running
+            status = when (state) {
+                is ToolProcessManager.RunState.Running -> "RUNNING • ${text.length} chars"
+                is ToolProcessManager.RunState.Done -> "DONE (exit ${state.exitCode})"
+                is ToolProcessManager.RunState.Stopped -> "STOPPED (exit ${state.exitCode})"
+                is ToolProcessManager.RunState.Failed -> "FAILED (exit ${state.exitCode})"
+                is ToolProcessManager.RunState.Unknown -> "UNKNOWN (${state.reason})"
+                is ToolProcessManager.RunState.Dispatched -> "Dispatched..."
+            }
+        }
+    }
+
+    fun deleteRun(id: String) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { ToolProcessManager.deleteRunFiles(id) }
+            if (!ok) {
+                status = "Could not delete run $id."
+            } else {
+                if (runId == id) {
+                    runId = null
+                    output = ""
+                    running = false
+                    analysis = null
+                    status = "Run $id deleted."
+                } else {
+                    status = "Run $id deleted."
+                }
+                refreshRuns()
+            }
         }
     }
 
@@ -239,7 +309,63 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             ) { Text(if (analyzing) "Analyzing..." else "AI Analysis") }
         }
         Spacer(Modifier.height(8.dp))
-        Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text(
+            status + (runId?.let { "  • run=$it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Text("Process Manager (real Termux runs)", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
+        Text(
+            "Real runner state from /sdcard/Documents/KaliGPT/runs (requires Termux storage access). No simulated processes.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        ToolProcessManager.transportHealth()?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = Danger)
+        }
+        Spacer(Modifier.height(6.dp))
+        if (runs.isEmpty()) {
+            Text("No runs found yet.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                runs.take(8).forEach { run ->
+                    val stateLabel = when (val st = run.state) {
+                        is ToolProcessManager.RunState.Running -> "RUNNING"
+                        is ToolProcessManager.RunState.Done -> "DONE(${st.exitCode})"
+                        is ToolProcessManager.RunState.Stopped -> "STOPPED(${st.exitCode})"
+                        is ToolProcessManager.RunState.Failed -> "FAILED(${st.exitCode})"
+                        is ToolProcessManager.RunState.Dispatched -> "DISPATCHED"
+                        is ToolProcessManager.RunState.Unknown -> "UNKNOWN"
+                    }
+                    val stateColor = when (run.state) {
+                        is ToolProcessManager.RunState.Running -> AccentOrange
+                        is ToolProcessManager.RunState.Done -> AccentGreen
+                        is ToolProcessManager.RunState.Failed -> Danger
+                        is ToolProcessManager.RunState.Stopped -> Danger
+                        else -> TextSecondary
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = BgTertiary), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text("${run.tool} • $stateLabel", style = MaterialTheme.typography.bodyMedium, color = stateColor)
+                            Text(
+                                "id=${run.id}  ${run.startedAt.ifBlank { "time unknown" }}  ${run.logBytes}B",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Row {
+                                TextButton(onClick = { openRun(run.id) }) { Text("Open", color = AccentGreen) }
+                                if (run.state is ToolProcessManager.RunState.Running) {
+                                    TextButton(onClick = { stopRun(run.id) }) { Text("Stop", color = Danger) }
+                                }
+                                TextButton(onClick = { deleteRun(run.id) }) { Text("Delete", color = TextSecondary) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(Modifier.height(8.dp))
         Text(

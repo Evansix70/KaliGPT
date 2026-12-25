@@ -6,12 +6,15 @@
 # It never evaluates user input as shell code: argv is passed through
 # verbatim to the target executable (no eval, no sh -c, no string concat).
 #
-# Layout under $HOME/kaligpt:
-#   bin/kaligpt-runner.sh    this script (fixed path, app-managed)
-#   runs/<id>.log            merged stdout+stderr, polled by the app
-#   runs/<id>.pid            runner PID file (used for stop)
-#   runs/<id>.status         one of: RUNNING|DONE|STOPPED|FAILED (+exit code)
-#   runs/<id>.meta           key=value metadata (tool, target, started_at)
+# Layout:
+#   $HOME/kaligpt/bin/kaligpt-runner.sh   this script (fixed path, app-managed)
+#   /sdcard/Documents/KaliGPT/runs/       shared transport (Termux and the app
+#                                         have different Android UIDs), holding:
+#     <id>.log                            merged stdout+stderr, polled by the app
+#     <id>.pid                            runner PID file (used for stop)
+#     <id>.status                         RUNNING|DONE|STOPPED|FAILED|DISPATCHED
+#     <id>.meta                           key=value metadata (tool, started_at)
+# Requires `termux-setup-storage` (shared storage permission) on first use.
 #
 # Subcommands:
 #   run   <id> <executable> [args...]   execute and record
@@ -23,13 +26,23 @@ set -u
 
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 KALIGPT_HOME="$HOME/kaligpt"
-RUNS_DIR="$KALIGPT_HOME/runs"
 BIN_DIR="$KALIGPT_HOME/bin"
+SHARED_ROOT="${KALIGPT_SHARED_ROOT:-/sdcard/Documents/KaliGPT}"
+RUNS_DIR="$SHARED_ROOT/runs"
 MAX_LOG_BYTES=$((1024 * 1024))   # hard cap: 1 MB per run log
 
 mkdir -p "$RUNS_DIR" "$BIN_DIR"
 
 now() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
+
+# Run ids come from the app, but validate defensively so no caller can traverse
+# out of RUNS_DIR via the intent arguments.
+valid_id() {
+    case "${1:-}" in
+        ""|*/*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
 
 write_status() { # <id> <state> [exit_code]
     local id="$1" state="$2" code="${3:-}"
@@ -49,6 +62,7 @@ fi
 # ---- status <id> ---------------------------------------------------------
 if [ "${1:-}" = "status" ]; then
     id="${2:?id required}"
+    valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
     if [ -f "$RUNS_DIR/$id.status" ]; then
         cat "$RUNS_DIR/$id.status"
     else
@@ -60,6 +74,7 @@ fi
 # ---- stop <id> -----------------------------------------------------------
 if [ "${1:-}" = "stop" ]; then
     id="${2:?id required}"
+    valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
     pidfile="$RUNS_DIR/$id.pid"
     if [ ! -f "$pidfile" ]; then
         echo "NO_PROCESS"
@@ -81,7 +96,7 @@ if [ "${1:-}" = "stop" ]; then
         kill -KILL "$pid" 2>/dev/null || true
     fi
     rm -f "$pidfile"
-    write_status "$id" "STOPPED"
+    write_status "$id" "STOPPED" 143
     echo "STOPPED"
     exit 0
 fi
@@ -91,6 +106,7 @@ if [ "${1:-}" = "run" ]; then
     id="${2:?id required}"
     executable="${3:?executable required}"
     shift 3
+    valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
 
     # The executable must be an absolute path or resolve inside Termux $PREFIX.
     # The app-side ToolPolicy already validated argv; this is defense in depth:
@@ -111,9 +127,15 @@ if [ "${1:-}" = "run" ]; then
         exit 127
     fi
 
+    if [ ! -w "$RUNS_DIR" ]; then
+        echo "SHARED_STORAGE_UNAVAILABLE: run 'termux-setup-storage' and grant storage access" >&2
+        write_status "$id" "FAILED" 77
+        exit 77
+    fi
+
     log="$RUNS_DIR/$id.log"
     : > "$log"
-    printf 'tool=%s\nstarted_at=%s\n' "$executable" "$(now)" > "$RUNS_DIR/$id.meta"
+    printf 'tool=%s\nstarted_at=%s\n' "${executable##*/}" "$(now)" > "$RUNS_DIR/$id.meta"
     write_status "$id" "RUNNING"
 
     # Run the tool with a clean argv; tee to the log with a size cap.
