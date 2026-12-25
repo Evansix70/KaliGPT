@@ -165,6 +165,7 @@ object ToolRegistry {
             versionCommand = listOf("--version"),
             dependencies = listOf("python"),
             description = "OSINT: emails, subdomains, hosts from public sources.",
+            requiresLabScope = false,
             args = listOf(
                 ToolArgSpec("domain", "-d", ArgType.DOMAIN, required = true, description = "Domain to research (public OSINT, no lab scope needed)"),
                 ToolArgSpec("source", "-b", ArgType.ENUM, required = true, default = "crtsh", description = "Data source e.g. crtsh, bing")

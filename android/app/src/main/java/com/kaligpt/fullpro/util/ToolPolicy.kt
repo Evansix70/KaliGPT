@@ -30,6 +30,8 @@ object ToolPolicy {
     private val NUMBER_RE = Regex("^[0-9]{1,3}$")
     private val WORDLIST_RE = Regex("^[A-Za-z0-9_./-]+$")
     private val ENUM_DIR_RE = Regex("^(dir|dns|vhost)$")
+    // theHarvester data sources accepted by -b (strict allowlist, no shell chars).
+    private val HARVESTER_SOURCE_RE = Regex("^(crtsh|bing|google|duckduckgo|certspotter|otx|virustotal)$")
 
     fun evaluate(tool: ToolSpec, selections: Map<String, String>): Check {
         // 1. Every provided flag must be known to this tool.
@@ -65,8 +67,14 @@ object ToolPolicy {
                 return Check(false, emptyList(), "Invalid value for '${arg.name}': '$raw'.")
             }
             // Flagless positional args (empty flag string) contribute only the value.
-            if (arg.flag.isNotEmpty()) argv.add(arg.flag)
-            if (raw.isNotEmpty()) argv.add(raw)
+            // Boolean switch flags (e.g. -sT, --batch) use the flag itself as their
+            // value: emit the switch once, not two duplicate tokens.
+            if (arg.flag.isNotEmpty()) {
+                argv.add(arg.flag)
+                if (raw.isNotEmpty() && raw != arg.flag) argv.add(raw)
+            } else if (raw.isNotEmpty()) {
+                argv.add(raw)
+            }
         }
         return Check(true, argv.toList(), null)
     }
@@ -103,6 +111,7 @@ object ToolPolicy {
 
     private fun validateEnum(v: String, arg: com.kaligpt.fullpro.data.tools.ToolArgSpec): Boolean = when {
         arg.name.equals("mode", ignoreCase = true) -> ENUM_DIR_RE.matches(v)
+        arg.name.equals("source", ignoreCase = true) -> HARVESTER_SOURCE_RE.matches(v)
         v.startsWith("--") || v.startsWith("-") -> v matches Regex("^[-A-Za-z0-9=._]+$")
         else -> false
     }

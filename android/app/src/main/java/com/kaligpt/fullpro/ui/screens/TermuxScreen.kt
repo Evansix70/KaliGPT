@@ -180,10 +180,10 @@ private fun installRunner(context: android.content.Context): String {
             staged.outputStream().use { output -> input.copyTo(output) }
         }
         val installScript = """
-            mkdir -p "\$HOME/kaligpt/bin" "$shared/runs" &&
-            cp "$shared/kaligpt-runner.sh" "\$HOME/kaligpt/bin/kaligpt-runner.sh" &&
-            chmod 700 "\$HOME/kaligpt/bin/kaligpt-runner.sh" &&
-            "\$HOME/kaligpt/bin/kaligpt-runner.sh" ping
+            mkdir -p "${'$'}HOME/kaligpt/bin" "$shared/runs" &&
+            cp "$shared/kaligpt-runner.sh" "${'$'}HOME/kaligpt/bin/kaligpt-runner.sh" &&
+            chmod 700 "${'$'}HOME/kaligpt/bin/kaligpt-runner.sh" &&
+            "${'$'}HOME/kaligpt/bin/kaligpt-runner.sh" ping
         """.trimIndent()
         val intent = Intent().apply {
             setClassName("com.termux", "com.termux.app.RunCommandService")

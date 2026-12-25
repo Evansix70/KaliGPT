@@ -59,6 +59,7 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var toolId by remember { mutableStateOf(initialToolId) }
     var targetInput by remember { mutableStateOf("") }
     var portRange by remember { mutableStateOf("1-1000") }
+    var wordlist by remember { mutableStateOf("wordlists/common.txt") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -129,28 +130,56 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     fun startRun() {
         analysis = null
         val spec = tool ?: return
-        val lab = com.kaligpt.fullpro.data.settings.LabConfigStore.get(context).active()
-        if (lab == null) {
-            status = "No active authorized lab. Configure one first (Toolkit > Lab)."
-            return
-        }
         val target = targetInput.trim()
         if (target.isEmpty()) {
-            status = "Enter the authorized target."
+            status = "Enter the target."
             return
         }
-        // Scope guard: target must be inside the authorized lab.
-        when (val scopeCheck = com.kaligpt.fullpro.util.LabScope.check(lab.toLabConfig(), target)) {
-            is com.kaligpt.fullpro.util.LabScope.Check.Blocked -> {
-                status = "Blocked: ${scopeCheck.reason}"
+
+        val lab = com.kaligpt.fullpro.data.settings.LabConfigStore.get(context).active()
+        // Scope guard: active/confirmed lab is mandatory for lab-scoped tools.
+        if (spec.requiresLabScope) {
+            if (lab == null) {
+                status = "No active authorized lab. Configure one first (Toolkit > Lab)."
                 return
             }
-            else -> {}
+            when (val scopeCheck = com.kaligpt.fullpro.util.LabScope.check(lab.toLabConfig(), target)) {
+                is com.kaligpt.fullpro.util.LabScope.Check.Blocked -> {
+                    status = "Blocked: ${scopeCheck.reason}"
+                    return
+                }
+                else -> {}
+            }
         }
+
         // Argument policy: build a validated argv from structured fields.
         val selections = buildMap {
-            put("positional:target", target)
-            if (toolId == "nmap" && portRange.isNotBlank()) put("-p", portRange)
+            // Map the single target input to the tool's primary target argument.
+            when (toolId) {
+                "nmap" -> {
+                    put("positional:target", target)
+                    if (portRange.isNotBlank()) put("-p", portRange)
+                }
+                "whatweb" -> put("positional:target", target)
+                "sslscan" -> put("positional:target", target)
+                "dnsenum" -> put("positional:domain", target)
+                "nikto" -> put("-h", target)
+                "sqlmap" -> put("--url", target)
+                "theHarvester" -> {
+                    put("-d", target)
+                    // -b has a default in spec; keep default unless user extends UI later.
+                }
+                "gobuster" -> {
+                    // Minimal safe default: directory mode against a URL target.
+                    put("positional:mode", "dir")
+                    put("-u", target)
+                    if (wordlist.isNotBlank()) put("-w", wordlist)
+                }
+                else -> {
+                    val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
+                    if (key != null) put(key, target)
+                }
+            }
         }
         val policy = com.kaligpt.fullpro.util.ToolPolicy.evaluate(spec, selections)
         if (!policy.allowed) {
@@ -256,7 +285,7 @@ fun TerminalScreen(initialToolId: String = "nmap") {
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Terminal", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
-        Text("Real tool execution via Termux runner • authorized lab targets only", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Text("Real tool execution via Termux runner • authorized lab scope enforced", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(12.dp))
 
         Row(
@@ -273,11 +302,18 @@ fun TerminalScreen(initialToolId: String = "nmap") {
         }
         Spacer(Modifier.height(8.dp))
 
+        val targetLabel = when (toolId) {
+            "whatweb", "nikto", "sqlmap", "gobuster" -> "Authorized target URL (https://... from your lab)"
+            "dnsenum" -> "Authorized domain (from your lab, e.g. example.lab)"
+            "theHarvester" -> "Domain for OSINT (public sources; no exploitation)"
+            "sslscan" -> "Host or host:port (e.g. 10.10.10.5 or 10.10.10.5:443)"
+            else -> "Authorized target (host/CIDR from your lab)"
+        }
         androidx.compose.material3.OutlinedTextField(
             value = targetInput,
             onValueChange = { targetInput = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Authorized target (host/CIDR/URL from your lab)") },
+            label = { Text(targetLabel) },
             singleLine = true
         )
         if (toolId == "nmap") {
@@ -287,6 +323,16 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 onValueChange = { portRange = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Port range (e.g. 1-1000)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "gobuster") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = wordlist,
+                onValueChange = { wordlist = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Wordlist path (relative to Termux home)") },
                 singleLine = true
             )
         }
