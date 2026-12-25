@@ -12,6 +12,8 @@ import com.kaligpt.fullpro.data.model.ModelsResponseDto
 import com.kaligpt.fullpro.data.model.ReportListResponseDto
 import com.kaligpt.fullpro.data.model.ScanRequestDto
 import com.kaligpt.fullpro.data.model.ScanResponseDto
+import com.kaligpt.fullpro.data.model.ToolAnalyzeRequestDto
+import com.kaligpt.fullpro.data.model.ToolAnalyzeResponseDto
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -47,6 +49,9 @@ interface KaliGptApi {
 
     @POST("api/v1/analyze/ai")
     suspend fun analyzeAi(@Body body: AnalyzeRequestDto): AiAnalyzeResponseDto
+
+    @POST("api/v1/tools/analyze")
+    suspend fun analyzeToolRun(@Body body: ToolAnalyzeRequestDto): ToolAnalyzeResponseDto
 
     @POST("api/v1/scan")
     suspend fun scan(@Body body: ScanRequestDto): ScanResponseDto

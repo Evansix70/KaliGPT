@@ -142,6 +142,26 @@ data class DeleteAllResponseDto(
 )
 
 @Serializable
+data class ToolAnalyzeRequestDto(
+    val tool: String,
+    val target: String,
+    @SerialName("exit_code") val exitCode: Int = 0,
+    val output: String,
+    val language: String = "en"
+)
+
+@Serializable
+data class ToolAnalyzeResponseDto(
+    val tool: String = "",
+    val target: String = "",
+    @SerialName("exit_code") val exitCode: Int = 0,
+    @SerialName("ai_summary") val aiSummary: String = "",
+    val provider: String = "",
+    val model: String = "",
+    @SerialName("report_id") val reportId: String? = null
+)
+
+@Serializable
 data class HealthResponseDto(
     val status: String = "",
     val app: String = "",

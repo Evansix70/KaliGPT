@@ -94,7 +94,7 @@ class RateLimitMiddleware:
             return "chat"
         # AI-augmented analysis performs an upstream provider call per request,
         # so it shares the chat budget rather than the general one.
-        if path == "/api/v1/analyze/ai":
+        if path == "/api/v1/analyze/ai" or path == "/api/v1/tools/analyze":
             return "chat"
         if path == "/api/v1/scan":
             return "scan"

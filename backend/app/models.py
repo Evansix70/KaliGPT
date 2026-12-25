@@ -134,11 +134,31 @@ class ScanResponse(BaseModel):
     report_id: Optional[str] = None
 
 
+# ---- Tool run analysis (F5) ----
+
+class ToolAnalyzeRequest(BaseModel):
+    tool: str = Field(..., min_length=1, max_length=40)
+    target: str = Field(..., min_length=1, max_length=253)
+    exit_code: int = Field(0, ge=0, le=255)
+    output: str = Field(..., min_length=1, max_length=200000)
+    language: Literal["en", "sq"] = "en"
+
+
+class ToolAnalyzeResponse(BaseModel):
+    tool: str
+    target: str
+    exit_code: int
+    ai_summary: str
+    provider: str
+    model: str
+    report_id: Optional[str] = None
+
+
 # ---- Reports ----
 
 class Report(BaseModel):
     id: str
-    type: Literal["analyze", "scan"]
+    type: Literal["analyze", "scan", "tool_run"]
     created_at: str
     target: str
     summary: str

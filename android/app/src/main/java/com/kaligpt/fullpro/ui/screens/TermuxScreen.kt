@@ -136,11 +136,61 @@ fun TermuxScreen() {
         Spacer(Modifier.height(6.dp))
         Text(status, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(12.dp))
+
+        // ---- KaliGPT runner installation (F5) ----
+        Text("KaliGPT Runner (required for Toolkit tool execution)", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Installs kaligpt-runner.sh into ~/kaligpt/bin. The runner executes ONLY validated tool argv (never shell strings), writes live output to ~/kaligpt/runs/<id>.log and enforces a 1MB log cap.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(
+            onClick = { status = installRunner(context) },
+            colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black)
+        ) { Text("Install KaliGPT Runner") }
+        Spacer(Modifier.height(12.dp))
+
         Text(
             "Safety note: KaliGPT never runs commands by itself. Only allowlisted, non-destructive commands can be handed to Termux after your explicit confirmation. Use only commands you understand. NetHunter Rootless tools can be used inside Termux without requiring device root.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
+    }
+}
+
+/** Installs the KaliGPT runner into Termux: copies the bundled asset to
+ * ~/kaligpt/bin via a single fixed-argv dispatch (mkdir -p; cp; chmod).
+ * The runner itself is what executes validated tool argv later. */
+private fun installRunner(context: android.content.Context): String {
+    val termuxHome = "/data/data/com.termux/files/home"
+    return try {
+        // Stage the runner asset into app files, then have Termux copy it home.
+        val staged = java.io.File(context.filesDir, "kaligpt-runner.sh")
+        context.assets.open("kaligpt-runner.sh").use { input ->
+            staged.outputStream().use { output -> input.copyTo(output) }
+        }
+        val intent = Intent().apply {
+            setClassName("com.termux", "com.termux.app.RunCommandService")
+            action = "com.termux.RUN_COMMAND"
+            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+            putExtra(
+                "com.termux.RUN_COMMAND_ARGUMENTS",
+                arrayOf(
+                    "-c",
+                    "mkdir -p $termuxHome/kaligpt/bin $termuxHome/kaligpt/runs && " +
+                        "cp ${staged.absolutePath} $termuxHome/kaligpt/bin/kaligpt-runner.sh && " +
+                        "chmod 700 $termuxHome/kaligpt/bin/kaligpt-runner.sh"
+                )
+            )
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", termuxHome)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+        }
+        context.startForegroundService(intent)
+        "Runner install dispatched to Termux. Verify with 'bash ~/kaligpt/bin/kaligpt-runner.sh ping'."
+    } catch (e: Exception) {
+        "Runner install failed: ${e.message ?: e.javaClass.simpleName}"
     }
 }
 

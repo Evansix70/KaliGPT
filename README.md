@@ -1,13 +1,14 @@
 # KaliGPT FULL PRO
 
-KaliGPT FULL PRO is a defensive cybersecurity AI assistant with:
+KaliGPT FULL PRO is a real cybersecurity/pentesting platform for authorized labs, with:
 - **Android app** (Kotlin + Jetpack Compose, no Root required)
 - **Python FastAPI backend** (deployable on Render)
 - **AI providers**: OpenAI API + OpenRouter API (default: `openrouter/free`), with cached live model discovery
-- **Termux integration** with explicit user approval before any command execution
-- **NetHunter Rootless compatibility** (no root-only features)
+- **Real tool execution**: Nmap, WhatWeb, theHarvester (Termux native); Nikto, Gobuster, Dnsenum, SSLScan (proot-distro Kali rootless); SQLMap (external SSH lab, detection-only) — executed through a hardened Termux runner with live output, Start/Stop and AI analysis of the REAL results
+- **Authorized-lab enforcement**: every run is gated by a confirmed lab scope (hosts/CIDRs/domains) and a per-tool argv allowlist
+- **Termux integration** with explicit user approval; NetHunter Rootless compatible
 - **Bilingual AI chat**: Albanian and English
-- **Defensive tools**: authorized website security checks, code analyzer, scan history & reports
+- **Defensive tools**: authorized website security checks, code analyzer, AI code review, tool-output analysis, scan history & reports
 
 ## Repository layout
 
@@ -83,6 +84,17 @@ This project is built incrementally. See `docs/ARCHITECTURE.md` for the full pla
 - Reports can be deleted: `DELETE /api/v1/reports/{id}` removes one; `DELETE /api/v1/reports` wipes all history. The Android Reports screen has per-report Delete plus a confirmed Delete-all.
 - Forced catalog refreshes (`GET /api/v1/models?refresh=true`) are throttled to one upstream call per 60 seconds process-wide, so clients cannot hammer provider catalog APIs on free-tier deployments.
 - Android report details render findings with severity/line/rule instead of raw JSON.
+
+## F5 — Cybersecurity toolkit (real execution)
+
+- **Real tools, real results.** Tools are installed and executed on the device (Termux / proot-distro Kali rootless) or on an external authorized lab over SSH — never simulated. The AI analyzes the actual tool output; it is contractually forbidden from inventing findings (anti-fabrication prompt), and the raw output is stored in the report for verification.
+- **Hardened Termux runner** (`kaligpt-runner.sh`): fixed-path script, executes only validated argv arrays (never shell strings), live log with a 1MB cap, PID-based Start/Stop (TERM→KILL), status file protocol. Refuses shell wrappers as executables.
+- **Per-tool argument allowlists** (`ToolPolicy`): every flag/value is validated against the registered spec with strict character classes — command injection is impossible by construction. Nmap runs TCP-connect scans (no root); SQLMap is detection-only (`--batch`, level/risk ≤ 3, no `--os-shell`/`--os-cmd`) and runs only on an external lab.
+- **Authorized-lab scope guard** (`LabScope`): an active, explicitly confirmed lab is mandatory; every target must match a lab entry (exact host, subdomain of a lab domain, or CIDR member) or the run is refused.
+- **Tiers**: A = native Termux (nmap, whatweb, theHarvester), B = proot-distro Kali rootless (nikto, gobuster, dnsenum, sslscan), C = external SSH lab (sqlmap). Community repos (i-HakLab etc.) are opt-in and clearly separated from official Termux packages.
+- **Terminal UI**: live output polling (500ms), Start/Stop per run, exit codes, one-tap AI analysis of the run.
+- **Toolkit UI**: categories, per-tool specs, tier badges, install commands, lab manager with activation/deactivation.
+- **Backend**: `POST /api/v1/tools/analyze` (chat rate bucket) validates tool/target/exit-code, redacts secrets from output, caps it at 10k chars, and stores a `tool_run` report containing the real output plus the AI summary.
 
 ## F4 — AI platform professionalization
 

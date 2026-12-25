@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .rate_limit import RateLimitMiddleware
-from .routers import health, chat, analyze, scan, reports
+from .routers import health, chat, analyze, scan, reports, tools
 from .security_headers import SecurityHeadersMiddleware
 
 
@@ -40,6 +40,7 @@ def create_app() -> FastAPI:
     app.include_router(analyze.router)
     app.include_router(scan.router)
     app.include_router(reports.router)
+    app.include_router(tools.router)
 
     return app
 

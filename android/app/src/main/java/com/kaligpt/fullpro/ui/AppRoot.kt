@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
@@ -36,6 +37,8 @@ import com.kaligpt.fullpro.ui.screens.ChatScreen
 import com.kaligpt.fullpro.ui.screens.ReportsScreen
 import com.kaligpt.fullpro.ui.screens.ScannerScreen
 import com.kaligpt.fullpro.ui.screens.SettingsScreen
+import com.kaligpt.fullpro.ui.screens.TerminalScreen
+import com.kaligpt.fullpro.ui.screens.ToolkitScreen
 import com.kaligpt.fullpro.ui.screens.TermuxScreen
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
@@ -48,11 +51,13 @@ sealed class Dest(val route: String, val label: String, val icon: ImageVector) {
     data object Analyzer : Dest("analyzer", "Analyzer", Icons.Filled.Code)
     data object Scanner : Dest("scanner", "Scanner", Icons.Filled.BugReport)
     data object Termux : Dest("termux", "Termux", Icons.Filled.Terminal)
+    data object Toolkit : Dest("toolkit", "Toolkit", Icons.Filled.Construction)
+    data object Terminal : Dest("terminal", "Terminal", Icons.Filled.Terminal)
     data object Reports : Dest("reports", "Reports", Icons.Filled.History)
     data object Settings : Dest("settings", "Settings", Icons.Filled.Settings)
 }
 
-private val bottomItems = listOf(Dest.Chat, Dest.Analyzer, Dest.Scanner, Dest.Termux, Dest.Reports)
+private val bottomItems = listOf(Dest.Chat, Dest.Toolkit, Dest.Terminal, Dest.Scanner, Dest.Reports)
 
 private fun storageErrorBanner(context: Context): String? =
     try {
@@ -128,6 +133,8 @@ fun KaliGptRoot() {
                 composable(Dest.Analyzer.route) { AnalyzerScreen() }
                 composable(Dest.Scanner.route) { ScannerScreen() }
                 composable(Dest.Termux.route) { TermuxScreen() }
+                composable(Dest.Toolkit.route) { ToolkitScreen(onOpenTerminal = { toolId -> navController.navigate("terminal?tool=$toolId") }) }
+                composable(Dest.Terminal.route) { TerminalScreen() }
                 composable(Dest.Reports.route) { ReportsScreen() }
                 composable(Dest.Settings.route) { SettingsScreen(onBack = { navController.popBackStack() }) }
             }

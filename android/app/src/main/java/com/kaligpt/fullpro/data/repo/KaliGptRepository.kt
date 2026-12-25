@@ -16,6 +16,8 @@ import com.kaligpt.fullpro.data.model.ModelsResponseDto
 import com.kaligpt.fullpro.data.model.ReportDto
 import com.kaligpt.fullpro.data.model.ScanRequestDto
 import com.kaligpt.fullpro.data.model.ScanResponseDto
+import com.kaligpt.fullpro.data.model.ToolAnalyzeRequestDto
+import com.kaligpt.fullpro.data.model.ToolAnalyzeResponseDto
 import com.kaligpt.fullpro.data.settings.AppSettings
 import com.kaligpt.fullpro.data.settings.PrefStore
 import com.kaligpt.fullpro.data.settings.SecurePrefs
@@ -260,6 +262,15 @@ class KaliGptRepository(private val context: Context) {
     suspend fun analyzeAi(settings: AppSettings, code: String, language: String, filename: String?): Result<AiAnalyzeResponseDto> =
         withContext(Dispatchers.IO) {
             call { ApiClient.get(settings).analyzeAi(AnalyzeRequestDto(code = code, language = language, filename = filename)) }
+        }
+
+    suspend fun analyzeToolRun(settings: AppSettings, tool: String, target: String, exitCode: Int, output: String): Result<ToolAnalyzeResponseDto> =
+        withContext(Dispatchers.IO) {
+            call {
+                ApiClient.get(settings).analyzeToolRun(
+                    ToolAnalyzeRequestDto(tool = tool, target = target, exitCode = exitCode, output = output)
+                )
+            }
         }
 
     suspend fun scan(settings: AppSettings, url: String): Result<ScanResponseDto> =
