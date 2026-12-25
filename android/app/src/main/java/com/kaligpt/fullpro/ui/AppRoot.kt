@@ -27,7 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -135,6 +137,10 @@ fun KaliGptRoot() {
                 composable(Dest.Termux.route) { TermuxScreen() }
                 composable(Dest.Toolkit.route) { ToolkitScreen(onOpenTerminal = { toolId -> navController.navigate("terminal?tool=$toolId") }) }
                 composable(Dest.Terminal.route) { TerminalScreen() }
+                composable(
+                    "${Dest.Terminal.route}?tool={tool}",
+                    arguments = listOf(navArgument("tool") { type = NavType.StringType; defaultValue = "nmap" })
+                ) { entry -> TerminalScreen(initialToolId = entry.arguments?.getString("tool") ?: "nmap") }
                 composable(Dest.Reports.route) { ReportsScreen() }
                 composable(Dest.Settings.route) { SettingsScreen(onBack = { navController.popBackStack() }) }
             }

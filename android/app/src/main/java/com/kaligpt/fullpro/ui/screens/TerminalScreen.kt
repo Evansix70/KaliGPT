@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -29,12 +30,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.kaligpt.fullpro.data.repo.KaliGptRepository
+import com.kaligpt.fullpro.data.settings.toLabConfig
 import com.kaligpt.fullpro.termux.ToolProcessManager
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.BgTertiary
 import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,12 +48,12 @@ import kotlinx.coroutines.withContext
  * actual stdout+stderr of the running tool, never fabricated.
  */
 @Composable
-fun TerminalScreen() {
+fun TerminalScreen(initialToolId: String = "nmap") {
     val context = LocalContext.current
     val repo = remember { KaliGptRepository(context) }
     val scope = rememberCoroutineScope()
 
-    var toolId by remember { mutableStateOf("nmap") }
+    var toolId by remember { mutableStateOf(initialToolId) }
     var targetInput by remember { mutableStateOf("") }
     var portRange by remember { mutableStateOf("1-1000") }
     var runId by remember { mutableStateOf<String?>(null) }
@@ -59,6 +62,8 @@ fun TerminalScreen() {
     var running by remember { mutableStateOf(false) }
     var analysis by remember { mutableStateOf<String?>(null) }
     var analyzing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialToolId) { toolId = initialToolId }
 
     val tool = remember(toolId) { com.kaligpt.fullpro.data.tools.ToolRegistry.byId(toolId) }
 
@@ -111,7 +116,7 @@ fun TerminalScreen() {
             return
         }
         // Scope guard: target must be inside the authorized lab.
-        when (val scopeCheck = com.kaligpt.fullpro.util.LabScope.check(lab, target)) {
+        when (val scopeCheck = com.kaligpt.fullpro.util.LabScope.check(lab.toLabConfig(), target)) {
             is com.kaligpt.fullpro.util.LabScope.Check.Blocked -> {
                 status = "Blocked: ${scopeCheck.reason}"
                 return
@@ -181,8 +186,11 @@ fun TerminalScreen() {
         Text("Real tool execution via Termux runner • authorized lab targets only", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(12.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            com.kaligpt.fullpro.data.tools.ToolRegistry.tools.take(6).forEach { t ->
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            com.kaligpt.fullpro.data.tools.ToolRegistry.tools.forEach { t ->
                 androidx.compose.material3.FilterChip(
                     selected = toolId == t.id,
                     onClick = { toolId = t.id; analysis = null },

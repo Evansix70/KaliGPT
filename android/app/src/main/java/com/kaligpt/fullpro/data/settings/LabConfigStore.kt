@@ -1,6 +1,7 @@
 package com.kaligpt.fullpro.data.settings
 
 import android.content.Context
+import com.kaligpt.fullpro.util.LabConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -15,12 +16,21 @@ data class LabConfigDto(
     val userConfirmedAuthorization: Boolean
 )
 
+fun LabConfigDto.toLabConfig(): LabConfig = LabConfig(
+    id = id,
+    name = name,
+    targets = targets,
+    authorizationNote = authorizationNote,
+    userConfirmedAuthorization = userConfirmedAuthorization
+)
+
 /**
  * Encrypted persistence for authorized labs. Same storage pattern as chat
  * history and reports cache: EncryptedSharedPreferences, no plaintext
  * fallback, corrupt-data quarantine by decode-to-default.
  */
-class LabConfigStore private constructor(context: Context) {
+class LabConfigStore private constructor(appContext: Context) {
+    private val context = appContext.applicationContext
     private val store = SettingsStore.get(context)
     private var prefs: PrefStore? = null
     private var failed = false
@@ -31,7 +41,7 @@ class LabConfigStore private constructor(context: Context) {
         if (failed) return null
         prefs?.let { return it }
         return try {
-            val opened = SecurePrefs.open(context.applicationContext, SecurePrefs.LAB_CONFIG_NAME)
+            val opened = SecurePrefs.open(context, SecurePrefs.LAB_CONFIG_NAME)
             prefs = opened
             storageError = null
             opened
