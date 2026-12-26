@@ -110,19 +110,39 @@ object ToolProcessManager {
      * Dispatch a validated tool run to Termux. [argv] comes from ToolPolicy —
      * it has already passed allowlist validation. Tier B tools are launched
      * inside proot-distro Kali rootless via the runner's --proot option.
+     * Tier C tools are launched on the external SSH lab via the runner's
+     * --ssh option (the alias lives in the user's Termux ~/.ssh/config).
      */
     fun start(
         context: Context,
         runId: String,
         toolId: String,
         argv: List<String>,
-        tier: ToolTier = ToolTier.A
+        tier: ToolTier = ToolTier.A,
+        sshAlias: String? = null
     ): Dispatch {
+        return dispatch(context, runnerArgs(runId, toolId, argv, tier, sshAlias))
+    }
+
+    /** Pure argv construction for the runner intent — unit-testable. */
+    internal fun runnerArgs(
+        runId: String,
+        toolId: String,
+        argv: List<String>,
+        tier: ToolTier = ToolTier.A,
+        sshAlias: String? = null
+    ): List<String> {
         val args = mutableListOf("run", runId)
-        if (tier == ToolTier.B) args.addAll(listOf("--proot", DEFAULT_PROOT_DISTRO))
+        when {
+            sshAlias != null -> {
+                require(tier == ToolTier.C) { "ssh dispatch is only valid for Tier C tools" }
+                args.addAll(listOf("--ssh", sshAlias))
+            }
+            tier == ToolTier.B -> args.addAll(listOf("--proot", DEFAULT_PROOT_DISTRO))
+        }
         args.add(toolId)
         args.addAll(argv)
-        return dispatch(context, args)
+        return args
     }
 
     /** Dispatch a stop request for [runId] (TERM then KILL inside the runner). */

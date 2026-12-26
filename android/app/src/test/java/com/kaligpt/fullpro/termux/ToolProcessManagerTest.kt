@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.kaligpt.fullpro.data.tools.ToolTier
 import java.io.File
 import java.nio.file.Files
 
@@ -93,5 +94,30 @@ class ToolProcessManagerTest {
         File(tempDir, "r1.status").writeText("DONE 0\n")
         assertTrue(!ToolProcessManager.deleteRunFiles("../r1"))
         assertTrue(File(tempDir, "r1.status").exists())
+    }
+
+    @Test
+    fun runnerArgsBuildTierSpecificDispatchArgv() {
+        // Tier A: plain local run.
+        assertEquals(
+            listOf("run", "r1", "nmap", "-sT", "10.10.10.5"),
+            ToolProcessManager.runnerArgs("r1", "nmap", listOf("-sT", "10.10.10.5"), ToolTier.A)
+        )
+        // Tier B: proot-distro Kali rootless.
+        assertEquals(
+            listOf("run", "r1", "--proot", "kali", "nikto", "-h", "https://lab.local"),
+            ToolProcessManager.runnerArgs("r1", "nikto", listOf("-h", "https://lab.local"), ToolTier.B)
+        )
+        // Tier C: external SSH lab alias.
+        assertEquals(
+            listOf("run", "r1", "--ssh", "my-lab", "sqlmap", "--url", "https://lab.local/?id=1"),
+            ToolProcessManager.runnerArgs("r1", "sqlmap", listOf("--url", "https://lab.local/?id=1"), ToolTier.C, "my-lab")
+        )
+        // sshAlias is only legal for Tier C.
+        try {
+            ToolProcessManager.runnerArgs("r1", "nmap", listOf("10.10.10.5"), ToolTier.A, "my-lab")
+            assertTrue("ssh dispatch must be rejected for non-Tier C", false)
+        } catch (_: IllegalArgumentException) {
+        }
     }
 }

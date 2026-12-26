@@ -186,16 +186,21 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             status = "Blocked by tool policy: ${policy.reason}"
             return
         }
-        if (spec.tier == com.kaligpt.fullpro.data.tools.ToolTier.C) {
-            status = "Tier C tools require an external SSH lab; remote dispatch is not configured on this device."
-            return
-        }
+        // Tier C runs go to the external SSH lab (alias configured + confirmed).
+        val sshLab = if (spec.tier == com.kaligpt.fullpro.data.tools.ToolTier.C) {
+            val sshLabActive = com.kaligpt.fullpro.data.settings.SshLabStore.get(context).active()
+            if (sshLabActive == null) {
+                status = "No active SSH lab. Configure one in Toolkit > SSH Lab (alias from your Termux ~/.ssh/config)."
+                return
+            }
+            sshLabActive.alias
+        } else null
         val id = ToolProcessManager.newRunId()
         ToolProcessManager.prepareRun(id, toolId)?.let {
             status = it
             return
         }
-        when (val d = ToolProcessManager.start(context, id, toolId, policy.argv, spec.tier)) {
+        when (val d = ToolProcessManager.start(context, id, toolId, policy.argv, spec.tier, sshLab)) {
             is ToolProcessManager.Dispatch.Failed -> {
                 status = d.reason
                 return

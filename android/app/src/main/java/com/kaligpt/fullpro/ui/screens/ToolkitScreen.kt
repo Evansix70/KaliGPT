@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kaligpt.fullpro.data.settings.LabConfigDto
 import com.kaligpt.fullpro.data.settings.LabConfigStore
+import com.kaligpt.fullpro.data.settings.SshLabStore
 import com.kaligpt.fullpro.data.tools.ToolRegistry
 import com.kaligpt.fullpro.data.tools.ToolTier
 import com.kaligpt.fullpro.termux.ToolProcessManager
@@ -49,15 +50,21 @@ import com.kaligpt.fullpro.ui.theme.TextSecondary
 fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
     val context = LocalContext.current
     val labStore = remember { LabConfigStore.get(context) }
+    val sshStore = remember { SshLabStore.get(context) }
     var labs by remember { mutableStateOf(labStore.load()) }
+    var sshLabs by remember { mutableStateOf(sshStore.load()) }
     var labName by remember { mutableStateOf("") }
     var labTargets by remember { mutableStateOf("") }
     var labNote by remember { mutableStateOf("") }
     var labConfirmed by remember { mutableStateOf(false) }
+    var sshAlias by remember { mutableStateOf("") }
+    var sshNote by remember { mutableStateOf("") }
+    var sshConfirmed by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Configure an authorized lab before running tools.") }
 
     fun refreshLabs() {
         labs = labStore.load()
+        sshLabs = sshStore.load()
     }
 
     val activeLab = labs.firstOrNull { it.userConfirmedAuthorization }
@@ -121,6 +128,62 @@ fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
 
         Spacer(Modifier.height(12.dp))
         Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Spacer(Modifier.height(12.dp))
+
+        // ---- SSH Lab section (Tier C execution gate) ----
+        Text("SSH Lab (Tier C: SQLMap)", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
+        Text(
+            "SQLMap runs on an EXTERNAL Linux lab over SSH. Only an alias from your Termux ~/.ssh/config is stored — never credentials.",
+            style = MaterialTheme.typography.bodySmall, color = TextSecondary
+        )
+        val activeSsh = sshLabs.firstOrNull { it.userConfirmedAuthorization }
+        if (activeSsh != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = BgSecondary), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Active SSH lab: ${activeSsh.alias}", style = MaterialTheme.typography.titleMedium, color = AccentGreen)
+                    Text("Authorization: ${activeSsh.note}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    TextButton(onClick = {
+                        sshStore.save(sshLabs.map { it.copy(userConfirmedAuthorization = false) })
+                        refreshLabs()
+                        status = "SSH lab deactivated. Tier C execution is blocked."
+                    }) { Text("Deactivate SSH lab", color = Danger) }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(value = sshAlias, onValueChange = { sshAlias = it }, modifier = Modifier.fillMaxWidth(), label = { Text("SSH alias (from Termux ~/.ssh/config)") }, singleLine = true)
+        Spacer(Modifier.height(4.dp))
+        OutlinedTextField(value = sshNote, onValueChange = { sshNote = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Authorization note (why you may test this lab)") }, singleLine = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = sshConfirmed, onCheckedChange = { sshConfirmed = it })
+            Text("I confirm I own or have written authorization for this external lab.", style = MaterialTheme.typography.bodySmall)
+        }
+        Button(
+            onClick = {
+                val alias = sshAlias.trim()
+                if (!SshLabStore.validAlias(alias)) {
+                    status = "SSH alias must be a single token (letters, digits, dot, underscore, dash) defined in Termux ~/.ssh/config."
+                    return@Button
+                }
+                if (sshNote.isBlank() || !sshConfirmed) {
+                    status = "SSH lab requires an alias, an authorization note and explicit confirmation."
+                    return@Button
+                }
+                val lab = com.kaligpt.fullpro.data.settings.SshLabDto(
+                    id = "sshlab-" + System.currentTimeMillis().toString(36),
+                    alias = alias,
+                    note = sshNote.trim(),
+                    userConfirmedAuthorization = true
+                )
+                sshStore.save(sshLabs.map { it.copy(userConfirmedAuthorization = false) } + lab)
+                refreshLabs()
+                sshAlias = ""; sshNote = ""; sshConfirmed = false
+                status = "SSH lab '${lab.alias}' activated. SQLMap runs will be dispatched to it."
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+            enabled = sshConfirmed && sshAlias.isNotBlank() && sshNote.isNotBlank()
+        ) { Text("Save & Activate SSH Lab") }
+
         Spacer(Modifier.height(12.dp))
 
         // ---- Runner check ----

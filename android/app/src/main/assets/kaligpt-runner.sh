@@ -17,9 +17,10 @@
 # Requires `termux-setup-storage` (shared storage permission) on first use.
 #
 # Subcommands:
-#   run   <id> [--proot <distro>] <executable> [args...]
+#   run   <id> [--proot <distro> | --ssh <host>] <executable> [args...]
 #                                        execute and record (Tier A native,
-#                                        Tier B inside proot-distro Kali)
+#                                        Tier B inside proot-distro Kali,
+#                                        Tier C on an external SSH lab)
 #   stop  <id>                           TERM then KILL the recorded PID
 #   status <id>                          print status line
 #   ping                                 liveness probe (prints PONG)
@@ -60,6 +61,22 @@ valid_distro() {
         ""|*/*|*[!A-Za-z0-9_-]*) return 1 ;;
         *) return 0 ;;
     esac
+}
+
+# SSH host alias from ~/.ssh/config (Termux HOME) or user@host. No paths,
+# no shell metacharacters, no whitespace.
+valid_ssh_host() {
+    case "${1:-}" in
+        ""|*[!A-Za-z0-9._@-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+# POSIX single-quote for the remote command line that ssh re-parses.
+# Every single quote in the token becomes '\'' — the ONLY character that can
+# appear outside quotes is the quote itself, so no metacharacter can break out.
+sq() {
+    printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
 write_status() { # <id> <state> [exit_code]
@@ -119,17 +136,26 @@ if [ "${1:-}" = "stop" ]; then
     exit 0
 fi
 
-# ---- run <id> [--proot <distro>] <executable> [args...] -------------------
+# ---- run <id> [--proot <distro> | --ssh <host>] <executable> [args...] ----
 if [ "${1:-}" = "run" ]; then
     id="${2:?id required}"
     shift 2
     valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
 
     proot_distro=""
+    ssh_host=""
     if [ "${1:-}" = "--proot" ]; then
         proot_distro="${2:?distro required}"
         valid_distro "$proot_distro" || {
             echo "REFUSED_INVALID_DISTRO" >&2
+            write_status "$id" "FAILED" 64
+            exit 64
+        }
+        shift 2
+    elif [ "${1:-}" = "--ssh" ]; then
+        ssh_host="${2:?ssh host required}"
+        valid_ssh_host "$ssh_host" || {
+            echo "REFUSED_INVALID_SSH_HOST" >&2
             write_status "$id" "FAILED" 64
             exit 64
         }
@@ -147,15 +173,34 @@ if [ "${1:-}" = "run" ]; then
     # The app-side ToolPolicy already validated argv; this is defense in depth:
     # reject shell wrappers outright so nothing can re-interpret arguments.
     case "$executable" in
-        bash|sh|dash|zsh|env|eval|proot-distro)
+        bash|sh|dash|zsh|env|eval|proot-distro|ssh)
             echo "REFUSED_SHELL_WRAPPER" >&2
             write_status "$id" "FAILED" 126
             exit 126
             ;;
     esac
 
-    cmd=()
-    if [ -n "$proot_distro" ]; then
+    if [ -n "$ssh_host" ]; then
+        # Tier C: run on the external lab over ssh. ssh re-parses the remote
+        # command line through the REMOTE shell, so every token must be
+        # POSIX single-quoted — the only unquoted char possible is the quote
+        # itself, so no metacharacter can break out of the quoting.
+        # NOTE: the tool args are embedded in remote_cmd ONLY. ssh joins any
+        # additional argv after the command with raw spaces and hands them
+        # to the remote shell UNQUOTED — so nothing may be appended after
+        # remote_cmd, and the launch below must not add "$@" for ssh runs.
+        ssh_bin="$(command -v ssh 2>/dev/null || true)"
+        if [ -z "$ssh_bin" ] || [ ! -x "$ssh_bin" ]; then
+            echo "SSH_NOT_FOUND: pkg install openssh in Termux" >&2
+            write_status "$id" "FAILED" 127
+            exit 127
+        fi
+        remote_cmd="$executable"
+        for arg in "$@"; do
+            remote_cmd="$remote_cmd $(sq "$arg")"
+        done
+        cmd=("$ssh_bin" -o BatchMode=yes -o ConnectTimeout=15 "$ssh_host" "$remote_cmd")
+    elif [ -n "$proot_distro" ]; then
         launcher="$(command -v proot-distro 2>/dev/null || true)"
         if [ -z "$launcher" ] || [ ! -x "$launcher" ]; then
             echo "PROOT_DISTRO_NOT_FOUND: install proot-distro and Kali rootless in Termux" >&2
@@ -182,11 +227,21 @@ if [ "${1:-}" = "run" ]; then
 
     log="$RUNS_DIR/$id.log"
     : > "$log"
-    printf 'tool=%s\nstarted_at=%s\n' "$executable" "$(now)" > "$RUNS_DIR/$id.meta"
+    if [ -n "$ssh_host" ]; then
+        printf 'tool=%s\nstarted_at=%s\nvia=ssh:%s\n' "$executable" "$(now)" "$ssh_host" > "$RUNS_DIR/$id.meta"
+    else
+        printf 'tool=%s\nstarted_at=%s\n' "$executable" "$(now)" > "$RUNS_DIR/$id.meta"
+    fi
     write_status "$id" "RUNNING"
 
     # Run the tool with a clean argv; tee to the log with a size cap.
-    "${cmd[@]}" "$@" >> "$log" 2>&1 &
+    # ssh runs already carry the full quoted argv inside remote_cmd, so "$@"
+    # is appended ONLY for local/proot launches.
+    if [ -n "$ssh_host" ]; then
+        "${cmd[@]}" >> "$log" 2>&1 &
+    else
+        "${cmd[@]}" "$@" >> "$log" 2>&1 &
+    fi
     child=$!
     echo "$child" > "$RUNS_DIR/$id.pid"
 
