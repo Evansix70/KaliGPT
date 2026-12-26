@@ -82,7 +82,8 @@ class ToolProcessManagerTest {
         val r1 = runs.first { it.id == "r1" }
         assertEquals("nmap", r1.tool)
         assertTrue(r1.state is ToolProcessManager.RunState.Done)
-        assertEquals(15L, r1.logBytes)
+        // "Starting Nmap\n" is 13 chars + newline = 14 bytes.
+        assertEquals(14L, r1.logBytes)
 
         assertTrue(ToolProcessManager.deleteRunFiles("r1"))
         assertEquals(1, ToolProcessManager.listRuns().size)
