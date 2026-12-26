@@ -102,3 +102,10 @@ This project is built incrementally. See `docs/ARCHITECTURE.md` for the full pla
 - **Observability**: `/health` now also reports `version`, `uptime_seconds`, per-provider `configured` status, and `reports_count` — all additive fields. Chat streams emit SSE comment keepalive frames (`: keepalive`) every 15 seconds during provider silence so free-tier proxies do not drop idle connections; existing clients ignore comment frames by spec.
 - **Report filtering**: `GET /api/v1/reports?type=scan|analyze` (optional; without the parameter the behavior is identical to before, enforced by a regression test).
 - **Offline reports cache**: the Android app stores the last 100 fetched reports in `EncryptedSharedPreferences` and shows them with an offline banner when the backend is unreachable — no plaintext fallback.
+
+## F6 — Signed release pipeline
+
+- **Release APK is built and signed in CI** (separate `release` job after build+tests): the keystore is decoded at build time from the `KALIGPT_KEYSTORE_BASE64` secret into the build dir — **never committed to the repo**. The password comes from `KALIGPT_KEYSTORE_PASSWORD`.
+- **Fail-loud verification**: after `assembleRelease`, `apksigner verify --print-certs` runs and the job fails if the APK is not properly signed — a broken secret config can never ship silently. If the secrets are absent, Gradle still builds but produces an *unsigned* APK (no fake/hardcoded keystore can ever be used).
+- Artifacts per run: `kaligpt-full-pro-debug-apk` (unsigned debug, for quick testing) and `kaligpt-full-pro-release-apk` (signed, for installation).
+- Keystore: RSA 2048, alias `kaligpt`, validity until 2051; a backup lives only on the developer device outside the repo. Keep it safe — losing it means a new app identity for future updates.
