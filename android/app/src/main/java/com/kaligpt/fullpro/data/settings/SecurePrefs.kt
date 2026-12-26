@@ -33,6 +33,9 @@ fun SharedPreferences.asPrefStore(): PrefStore = object : PrefStore {
 object SecurePrefs {
     const val SETTINGS_NAME = "kaligpt_secure_prefs"
     const val HISTORY_NAME = "kaligpt_encrypted_history"
+    const val REPORTS_CACHE_NAME = "kaligpt_reports_cache"
+    const val LAB_CONFIG_NAME = "kaligpt_lab_config"
+    const val SSH_LAB_NAME = "kaligpt_ssh_lab"
     const val LEGACY_SETTINGS_NAME = "kaligpt_prefs_fallback"
     const val LEGACY_HISTORY_NAME = "kaligpt_history"
 

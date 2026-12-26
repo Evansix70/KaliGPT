@@ -1,3 +1,5 @@
+import java.util.Base64 as JavaBase64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -29,6 +31,23 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Release signing: keystore + password come from CI secrets
+            // (KALIGPT_KEYSTORE_BASE64 / KALIGPT_KEYSTORE_PASSWORD). If they
+            // are absent the build still succeeds but produces an UNSIGNED
+            // apk — never a fake/insecure hardcoded keystore.
+            val ksBase64 = providers.environmentVariable("KALIGPT_KEYSTORE_BASE64").orNull
+            val ksPass = providers.environmentVariable("KALIGPT_KEYSTORE_PASSWORD").orNull
+            if (ksBase64 != null && ksPass != null) {
+                val ksFile = layout.buildDirectory.file("signing/kaligpt-release.keystore").get().asFile
+                ksFile.parentFile.mkdirs()
+                ksFile.writeBytes(JavaBase64.getDecoder().decode(ksBase64))
+                signingConfig = signingConfigs.create("release") {
+                    storeFile = ksFile
+                    storePassword = ksPass
+                    keyAlias = "kaligpt"
+                    keyPassword = ksPass
+                }
+            }
         }
         debug {
             // debug build for CI artifact

@@ -133,9 +133,11 @@ def add_report(report_type: str, target: str, summary: str, payload: dict[str, A
     return report
 
 
-def list_reports(limit: int = 100) -> List[Report]:
+def list_reports(limit: int = 100, type_filter: Optional[str] = None) -> List[Report]:
     with _lock:
         items = _load_all()
+    if type_filter is not None:
+        items = [it for it in items if it.get("type") == type_filter]
     out: List[Report] = []
     for item in items[: max(0, limit)]:
         try:
@@ -155,6 +157,25 @@ def get_report(report_id: str) -> Optional[Report]:
             except Exception:
                 return None
     return None
+
+
+def delete_report(report_id: str) -> bool:
+    """Remove one report by id. Returns False when the id does not exist."""
+    with _lock:
+        items = _load_all()
+        remaining = [it for it in items if it.get("id") != report_id]
+        if len(remaining) == len(items):
+            return False
+        _save_all(remaining)
+    return True
+
+
+def delete_all_reports() -> int:
+    """Clear the whole history (user-triggered privacy wipe). Returns removed count."""
+    with _lock:
+        items = _load_all()
+        _save_all([])
+    return len(items)
 
 
 def reset_reports() -> None:

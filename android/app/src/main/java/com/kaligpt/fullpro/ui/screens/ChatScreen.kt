@@ -37,11 +37,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.kaligpt.fullpro.data.api.RateLimitState
 import com.kaligpt.fullpro.data.model.ChatMessageDto
 import com.kaligpt.fullpro.data.repo.KaliGptRepository
+import com.kaligpt.fullpro.data.settings.AppSettings
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** local=true marks welcome/error notices that must never be persisted or sent to the AI. */
@@ -57,8 +61,12 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     var lang by remember { mutableStateOf(settings.language) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
     var lastPrompt by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Provider: ${settings.provider} • Model: ${settings.model}") }
+    fun modelLabel(s: AppSettings) = s.model.ifBlank { "backend default" }
+    fun quotaSuffix() = RateLimitState.remaining?.let { " • Quota: $it left" } ?: ""
+    fun readyStatus(s: AppSettings) = "Provider: ${s.provider} • Model: ${modelLabel(s)}${quotaSuffix()}"
+    var status by remember { mutableStateOf(readyStatus(settings)) }
     val messages = remember {
         val loaded = repo.loadChatHistory().map { UiMessage(it.role, it.content) }
         mutableStateListOf<UiMessage>().apply {
@@ -87,38 +95,55 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
         val assistantIndex = messages.lastIndex
         busy = true
         status = "Connecting..."
-        scope.launch {
+        activeJob = scope.launch {
             val history = KaliGptRepository.requestHistory(
                 messages.filter { !it.local }.map { ChatMessageDto(it.role, it.content) }
             )
             val s = repo.loadSettings()
             val useStream = s.streamResponses
             var acc = ""
-            val result = if (useStream) {
-                repo.chatStream(s, history, lang) { delta ->
-                    acc += delta
-                    messages[assistantIndex] = UiMessage("assistant", acc)
-                }.map { acc }
-            } else {
-                repo.chat(s, history, lang).map { it.reply }
-            }
-            result.onSuccess { reply ->
-                if (reply.isNotBlank()) messages[assistantIndex] = UiMessage("assistant", reply)
-                else if (acc.isBlank()) messages[assistantIndex] = UiMessage("assistant", "(empty response)", local = true)
-                status = "OK • ${s.provider}/${s.model}"
-                persist()
-            }.onFailure { e ->
-                val msg = e.message ?: "Connection error"
-                if (acc.isNotBlank()) {
-                    // Preserve partially streamed answer and add a separate local error notice.
-                    messages.add(UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true))
+            try {
+                val result = if (useStream) {
+                    repo.chatStream(s, history, lang,
+                        onDelta = { delta ->
+                            acc += delta
+                            messages[assistantIndex] = UiMessage("assistant", acc)
+                        },
+                        onDone = { p, m ->
+                            status = "OK • $p/${m.ifBlank { "backend default" }}${quotaSuffix()}"
+                        }
+                    ).map { acc }
                 } else {
-                    messages[assistantIndex] = UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true)
+                    repo.chat(s, history, lang).map {
+                        status = "OK • ${it.provider}/${it.model.ifBlank { "backend default" }}${quotaSuffix()}"
+                        it.reply
+                    }
                 }
-                status = "Error • Retry available"
+                result.onSuccess { reply ->
+                    if (reply.isNotBlank()) messages[assistantIndex] = UiMessage("assistant", reply)
+                    else if (acc.isBlank()) messages[assistantIndex] = UiMessage("assistant", "(empty response)", local = true)
+                    status = "OK • ${s.provider}/${modelLabel(s)}${quotaSuffix()}"
+                    persist()
+                }.onFailure { e ->
+                    val msg = e.message ?: "Connection error"
+                    if (acc.isNotBlank()) {
+                        // Preserve partially streamed answer and add a separate local error notice.
+                        messages.add(UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true))
+                    } else {
+                        messages[assistantIndex] = UiMessage("assistant", "Error: $msg\n\nCheck Settings (backend URL/API key/provider).", local = true)
+                    }
+                    status = "Error • Retry available"
+                    persist()
+                }
+            } catch (_: CancellationException) {
+                if (acc.isBlank() && messages.getOrNull(assistantIndex)?.content.isNullOrBlank()) {
+                    messages.removeAt(assistantIndex)
+                }
+                status = "Stopped${quotaSuffix()}"
                 persist()
             }
             busy = false
+            activeJob = null
         }
     }
 
@@ -135,7 +160,7 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
         val updated = repo.loadSettings()
         settings = updated
         lang = updated.language
-        status = "Provider: ${updated.provider} • Model: ${updated.model}"
+        status = readyStatus(updated)
     }
 
     LaunchedEffect(messages.size) {
@@ -145,7 +170,7 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Defensive AI • ${settings.provider}/${settings.model}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Text("Defensive AI • ${settings.provider}/${modelLabel(settings)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
             IconButton(onClick = {
                 messages.clear()
@@ -155,14 +180,30 @@ fun ChatScreen(onOpenSettings: () -> Unit) {
             }) { Icon(Icons.Filled.Delete, contentDescription = "Clear", tint = TextSecondary) }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = AccentGreen) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { lang = "en" }, label = { Text("EN") }, leadingIcon = { if (lang == "en") Text("•", color = AccentGreen) })
-            AssistChip(onClick = { lang = "sq" }, label = { Text("SQ") }, leadingIcon = { if (lang == "sq") Text("•", color = AccentGreen) })
-            if (!busy && messages.lastOrNull()?.local == true && messages.lastOrNull()?.content?.startsWith("Error:") == true) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AssistChip(
+                onClick = {
+                    lang = "en"
+                    runCatching { repo.saveSettings(repo.loadSettings().copy(language = "en")) }
+                },
+                label = { Text("EN") },
+                leadingIcon = { if (lang == "en") Text("•", color = AccentGreen) }
+            )
+            AssistChip(
+                onClick = {
+                    lang = "sq"
+                    runCatching { repo.saveSettings(repo.loadSettings().copy(language = "sq")) }
+                },
+                label = { Text("SQ") },
+                leadingIcon = { if (lang == "sq") Text("•", color = AccentGreen) }
+            )
+            if (busy) {
+                TextButton(onClick = { activeJob?.cancel() }) { Text("Stop", color = AccentOrange) }
+            } else if (messages.lastOrNull()?.local == true && messages.lastOrNull()?.content?.startsWith("Error:") == true) {
                 TextButton(onClick = { retry() }) { Text("Retry", color = AccentOrange) }
             }
-            Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.padding(top = 10.dp))
         }
+        Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(8.dp))
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(messages) { _, msg ->

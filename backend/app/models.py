@@ -35,12 +35,23 @@ class ChatResponse(BaseModel):
 
 # ---- Config / models ----
 
+class ModelInfo(BaseModel):
+    id: str
+    name: str
+    context_window: Optional[int] = None
+    is_free: bool = False
+    supports_streaming: bool = True
+    max_tokens: int = 4096
+
+
 class ProviderInfo(BaseModel):
     id: str
     name: str
     configured: bool
     default_model: str
     models: List[str]
+    model_catalog: List[ModelInfo] = Field(default_factory=list)
+    catalog_source: str = "static"
 
 
 class ConfigResponse(BaseModel):
@@ -50,6 +61,20 @@ class ConfigResponse(BaseModel):
     default_model: str
     providers: List[ProviderInfo]
     backend_auth_required: bool
+
+
+class ModelsResponse(BaseModel):
+    provider: str
+    configured: bool
+    default_model: str
+    source: str
+    models: List[ModelInfo]
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    retry_after: Optional[int] = None
 
 
 # ---- Code analysis ----
@@ -76,6 +101,17 @@ class AnalyzeResponse(BaseModel):
     report_id: Optional[str] = None
 
 
+class AiAnalyzeResponse(BaseModel):
+    """Response for AI-augmented code review (POST /api/v1/analyze/ai)."""
+    language: str
+    summary: str  # rule-based summary (unchanged behavior)
+    findings: List[Finding]
+    ai_summary: str
+    provider: str
+    model: str
+    report_id: Optional[str] = None
+
+
 # ---- Web scan ----
 
 class ScanRequest(BaseModel):
@@ -98,11 +134,31 @@ class ScanResponse(BaseModel):
     report_id: Optional[str] = None
 
 
+# ---- Tool run analysis (F5) ----
+
+class ToolAnalyzeRequest(BaseModel):
+    tool: str = Field(..., min_length=1, max_length=40)
+    target: str = Field(..., min_length=1, max_length=253)
+    exit_code: int = Field(0, ge=0, le=255)
+    output: str = Field(..., min_length=1, max_length=200000)
+    language: Literal["en", "sq"] = "en"
+
+
+class ToolAnalyzeResponse(BaseModel):
+    tool: str
+    target: str
+    exit_code: int
+    ai_summary: str
+    provider: str
+    model: str
+    report_id: Optional[str] = None
+
+
 # ---- Reports ----
 
 class Report(BaseModel):
     id: str
-    type: Literal["analyze", "scan"]
+    type: Literal["analyze", "scan", "tool_run"]
     created_at: str
     target: str
     summary: str

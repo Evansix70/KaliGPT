@@ -1,0 +1,187 @@
+package com.kaligpt.fullpro.util
+
+import com.kaligpt.fullpro.data.tools.ToolRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ToolPolicyTest {
+
+    @Test
+    fun nmapValidArgsBuildDeterministicArgv() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(
+            nmap,
+            mapOf(
+                "positional:target" to "10.10.10.5",
+                "-p" to "1-1000",
+                "-sV" to "-sV",
+                "-T" to "3"
+            )
+        )
+        assertTrue(check.allowed)
+        // argv contains no shell metacharacters ever
+        assertTrue(check.argv.none { it.contains(Regex("[;|&$`><\\\\\"']")) })
+        assertTrue(check.argv.contains("-p"))
+        assertTrue(check.argv.contains("1-1000"))
+        assertTrue(check.argv.contains("10.10.10.5"))
+    }
+
+    @Test
+    fun unknownFlagIsRejected() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(nmap, mapOf("--script" to "smb-vuln", "positional:target" to "10.10.10.5"))
+        assertFalse(check.allowed)
+        assertTrue(check.reason!!.contains("Unknown argument"))
+    }
+
+    @Test
+    fun missingRequiredTargetIsRejected() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(nmap, emptyMap())
+        assertFalse(check.allowed)
+        assertTrue(check.reason!!.contains("Missing required"))
+    }
+
+    @Test
+    fun injectionAttemptInTargetIsRejected() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(nmap, mapOf("positional:target" to "10.10.10.5; rm -rf /"))
+        assertFalse(check.allowed)
+    }
+
+    @Test
+    fun backtickAndPipeInjectionRejected() {
+        val whatweb = ToolRegistry.byId("whatweb")!!
+        val check = ToolPolicy.evaluate(whatweb, mapOf("positional:target" to "https://x`id`.local"))
+        assertFalse(check.allowed)
+        val check2 = ToolPolicy.evaluate(whatweb, mapOf("positional:target" to "https://a|nc evil"))
+        assertFalse(check2.allowed)
+    }
+
+    @Test
+    fun portRangeValidation() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        assertTrue(ToolPolicy.evaluate(nmap, mapOf("-p" to "80", "positional:target" to "10.10.10.5")).allowed)
+        assertTrue(ToolPolicy.evaluate(nmap, mapOf("-p" to "1-65535", "positional:target" to "10.10.10.5")).allowed)
+        assertFalse(ToolPolicy.evaluate(nmap, mapOf("-p" to "99999", "positional:target" to "10.10.10.5")).allowed)
+        assertFalse(ToolPolicy.evaluate(nmap, mapOf("-p" to "1;2", "positional:target" to "10.10.10.5")).allowed)
+    }
+
+    @Test
+    fun nmapTimingAndWhatwebAggressionRanges() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        assertTrue(ToolPolicy.evaluate(nmap, mapOf("-T" to "5", "positional:target" to "10.10.10.5")).allowed)
+        assertFalse(ToolPolicy.evaluate(nmap, mapOf("-T" to "9", "positional:target" to "10.10.10.5")).allowed)
+        val whatweb = ToolRegistry.byId("whatweb")!!
+        assertTrue(ToolPolicy.evaluate(whatweb, mapOf("positional:target" to "https://lab.local")).allowed)
+        assertFalse(ToolPolicy.evaluate(whatweb, mapOf("-a" to "9", "positional:target" to "https://lab.local")).allowed)
+    }
+
+    @Test
+    fun gobusterModeEnumAndSqlmapCaps() {
+        val gobuster = ToolRegistry.byId("gobuster")!!
+        assertTrue(ToolPolicy.evaluate(
+            gobuster,
+            mapOf("positional:mode" to "dir", "-u" to "https://lab.local", "-w" to "wordlists/common.txt")
+        ).allowed)
+        assertFalse(ToolPolicy.evaluate(
+            gobuster,
+            mapOf("positional:mode" to "exploit", "-u" to "https://lab.local")
+        ).allowed)
+
+        val sqlmap = ToolRegistry.byId("sqlmap")!!
+        val capped = ToolPolicy.evaluate(
+            sqlmap,
+            mapOf("--url" to "https://lab.local/page?id=1", "--level" to "3", "--risk" to "3")
+        )
+        assertTrue(capped.allowed)
+        // level 5 is out of the 1-3 range: rejected
+        assertFalse(ToolPolicy.evaluate(
+            sqlmap,
+            mapOf("--url" to "https://lab.local/page?id=1", "--level" to "5")
+        ).allowed)
+        // os-shell style flags are not in the spec: rejected
+        assertFalse(ToolPolicy.evaluate(
+            sqlmap,
+            mapOf("--url" to "https://lab.local", "--os-shell" to "--os-shell")
+        ).allowed)
+    }
+
+    @Test
+    fun defaultsAreAppliedWhenArgsOmitted() {
+        val sqlmap = ToolRegistry.byId("sqlmap")!!
+        val check = ToolPolicy.evaluate(sqlmap, mapOf("--url" to "https://lab.local"))
+        assertTrue(check.allowed)
+        assertTrue(check.argv.contains("--batch"))
+        assertTrue(check.argv.contains("--level"))
+    }
+
+    @Test
+    fun registryCoversAllRequestedTools() {
+        val ids = ToolRegistry.tools.map { it.id }
+        listOf("nmap", "nikto", "gobuster", "whatweb", "dnsenum", "sslscan", "sqlmap").forEach {
+            assertTrue("missing $it", ids.contains(it))
+        }
+        val categories = ToolRegistry.byCategory().keys
+        assertTrue(categories.contains("Network Recon"))
+        assertTrue(categories.contains("Web Server"))
+    }
+
+    @Test
+    fun booleanSwitchFlagsAreEmittedOnlyOnce() {
+        val nmap = ToolRegistry.byId("nmap")!!
+        val check = ToolPolicy.evaluate(nmap, mapOf("positional:target" to "10.10.10.5"))
+        assertTrue(check.allowed)
+        assertEquals(1, check.argv.count { it == "-sT" })
+        assertFalse(check.argv.contains("-Pn"))
+
+        val sqlmap = ToolRegistry.byId("sqlmap")!!
+        val sql = ToolPolicy.evaluate(sqlmap, mapOf("--url" to "https://lab.local/page?id=1"))
+        assertTrue(sql.allowed)
+        assertEquals(1, sql.argv.count { it == "--batch" })
+    }
+
+    @Test
+    fun theHarvesterSourceUsesStrictAllowlist() {
+        val harvester = ToolRegistry.byId("theHarvester")!!
+        val ok = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local"))
+        assertTrue(ok.allowed)
+        assertTrue(ok.argv.contains("-b"))
+        assertTrue(ok.argv.contains("crtsh"))
+
+        val allowed = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local", "-b" to "bing"))
+        assertTrue(allowed.allowed)
+
+        val injected = ToolPolicy.evaluate(harvester, mapOf("-d" to "lab.local", "-b" to "crtsh; id"))
+        assertFalse(injected.allowed)
+        assertFalse(harvester.requiresLabScope)
+    }
+
+    @Test
+    fun everyRegisteredToolCanBuildArgvFromStructuredFields() {
+        // Mirrors TerminalScreen's structured-field mapping: no raw shell strings.
+        val selectionsById = mapOf(
+            "nmap" to mapOf("positional:target" to "10.10.10.5", "-p" to "1-1000"),
+            "whatweb" to mapOf("positional:target" to "https://lab.local"),
+            "nikto" to mapOf("-h" to "https://lab.local"),
+            "gobuster" to mapOf("positional:mode" to "dir", "-u" to "https://lab.local", "-w" to "wordlists/common.txt"),
+            "dnsenum" to mapOf("positional:domain" to "lab.local"),
+            "sslscan" to mapOf("positional:target" to "10.10.10.5:443"),
+            "sqlmap" to mapOf("--url" to "https://lab.local/page?id=1"),
+            "theHarvester" to mapOf("-d" to "lab.local")
+        )
+        for (spec in ToolRegistry.tools) {
+            val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
+            val check = ToolPolicy.evaluate(spec, inputs)
+            assertTrue("${spec.id}: ${check.reason}", check.allowed)
+            assertTrue("${spec.id}: empty argv", check.argv.isNotEmpty())
+            assertTrue(
+                "${spec.id}: shell metacharacter in argv",
+                check.argv.none { it.contains(Regex("[;|&$`><\\\\\"']")) }
+            )
+        }
+    }
+}

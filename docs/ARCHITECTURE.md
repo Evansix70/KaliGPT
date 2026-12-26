@@ -75,12 +75,18 @@ KaliGPT FULL PRO is a **defensive** cybersecurity AI assistant for Android. It h
 - **Deploy**: Render via `render.yaml` (or any ASGI host). Uses `PORT` env var.
 - **Auth**: Optional `X-API-Key` header checked against `APP_API_KEY` env (protects your backend). AI provider keys are read from server env, never from client.
 - **Endpoints**:
+  - `GET /api/v1/config` — app/provider configuration, key presence, and model catalog.
+  - `GET /api/v1/models` — cached live model discovery with static fallback (`provider`, `refresh`).
+  - `POST /api/v1/chat/stream` — SSE streaming (`delta`, `done`, structured `error`).
   - `GET /health` — health check.
   - `POST /api/v1/chat` — chat completion (messages, language, provider, model).
   - `POST /api/v1/analyze` — static code analysis (language, code) -> findings.
+  - `POST /api/v1/analyze/ai` — rule findings + AI-generated prioritized remediation summary (F4).
   - `POST /api/v1/scan` — authorized web security checks (url, authorized=true).
   - `GET /api/v1/reports` — list reports.
   - `GET /api/v1/reports/{id}` — report detail.
+  - `DELETE /api/v1/reports/{id}` — delete one report (privacy lifecycle).
+  - `DELETE /api/v1/reports` — wipe all reports; returns `{"deleted": n}`.
 - **AI provider layer** (`services/ai_provider.py`):
   - Supports `openai` and `openrouter` providers.
   - Default model: `openrouter/free`.
@@ -145,7 +151,11 @@ Authorized, non-intrusive checks only:
 ### Post-delivery hardening
 - **F0**: Android storage/network/Termux policy hardening, backend security headers and CI Android unit tests. ✅
 - **F1**: Stability, error handling, network recovery, encrypted-store corruption quarantine, async SSRF DNS checks, client input validation, and OkHttp 4.12 / Compose compatibility fixes for CI. ✅
-- **F2**: Stream provider/model metadata + single-line SSE errors, model name validation, dedup-before-scoring in the scanner, live settings refresh in Chat, and safe report sharing. ✅
+- **F2 (initial polish)**: Stream provider/model metadata + single-line SSE errors, model name validation, dedup-before-scoring in the scanner, live settings refresh in Chat, and safe report sharing. ✅
+- **F2 — AI INTEGRATION**: Cached live provider/model catalog (`/api/v1/models`, enriched `/api/v1/config`), structured secret-redacted error taxonomy across HTTP/SSE, context/token limits, `X-RateLimit-*` quota headers, production fail-closed auth, catalog-driven Settings, Stop/cancel streaming, and manual live smoke script. ✅
+- **F3 — HYGIENE & DATA LIFECYCLE**: HTTP security headers middleware (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, HSTS in production) on every response including 429s, report deletion (`DELETE /api/v1/reports/{id}`, `DELETE /api/v1/reports` for a full privacy wipe) with Android delete/delete-all UI and confirmation dialog, throttled forced catalog refresh (one upstream call per 60s process-wide), and human-readable report details (findings with severity/line instead of raw JSON). ✅
+- **F4 — AI PLATFORM PROFESSIONALIZATION**: AI-augmented code review (`POST /api/v1/analyze/ai` — rule findings + prioritized AI remediation plan, secrets redacted and code excerpt hard-bounded at 8000 chars before leaving the server, capped at 700 max_tokens, chat rate bucket), observability (`/health` version/uptime/provider status/reports_count; SSE `: keepalive` comment frames every 15s during provider silence — invisible to existing clients), report type filter (`GET /api/v1/reports?type=scan|analyze`, backwards-compatible without the parameter), Android "AI Review" button in Analyzer, and an encrypted offline reports cache (last 100 reports, shown with an offline banner when the backend is unreachable). ✅
+- **F5 — CYBERSECURITY TOOLKIT (real execution)**: Real tool execution platform. `kaligpt-runner.sh` installed in Termux executes ONLY validated argv (never shell strings), writes live output to `/sdcard/Documents/KaliGPT/runs/<id>.log` (1MB cap, watchdog truncation) and a PID/status file protocol for Start/Stop/status. Tier B tools are dispatched through the runner's `--proot <distro>` option (`proot-distro login kali -- <tool> <args>`), with strict token validation on both distro and executable names — paths, shell metacharacters and traversal are refused by the runner itself (defense in depth behind `ToolPolicy`). `ToolRegistry` declares per-tool argument specs (argv allowlist) across three tiers — A: native Termux (nmap, whatweb, theHarvester), B: proot-distro Kali rootless (nikto, gobuster, dnsenum, sslscan), C: external SSH lab (sqlmap, detection-only, `--batch`, level/risk capped, no os-shell/os-cmd; dispatched via the runner's `--ssh <alias>` option — the alias must exist in the user's Termux `~/.ssh/config`, so KaliGPT never stores credentials, keys, or IP:port pairs; ssh re-parses the remote command line, therefore the runner wraps EVERY token in POSIX single quotes before it leaves the device, preserving the injection-proof guarantee end-to-end; the SSH lab alias is stored in its own encrypted store and requires explicit confirmation, gated in Toolkit > SSH Lab). `ToolPolicy` validates every user-supplied (flag,value) against the spec with strict character allowlists — injection-proof by construction; boolean switch flags (e.g. `-sT`, `--batch`) are emitted exactly once; `host:port` targets are accepted with a 1–65535 port check; theHarvester's `-b` data source is a fixed allowlist (crtsh, bing, google, duckduckgo, certspotter, otx, virustotal). `LabScope` gates every lab-scoped run: an active confirmed lab is mandatory, and the target must match a lab host/domain/CIDR exactly — theHarvester (public-source OSINT) is the only tool exempt via `requiresLabScope=false`. Backend `POST /api/v1/tools/analyze` makes AI analyze the REAL tool output (10k cap, secret-redacted) with an explicit anti-fabrication contract — findings must cite lines present in the output; the raw truncated output is stored in the `tool_run` report for verification. Android Toolkit screen (categories, tiers, per-tool specs, lab manager) and Terminal screen (live log polling 500ms, Start/Stop, per-tool structured target/wordlist fields, AI Analysis). ✅
 
 ## 7. Non-goals (explicit)
 

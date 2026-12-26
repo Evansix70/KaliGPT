@@ -2,6 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Shared runs/log transport between this app and Termux (different UIDs). -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- Required by Termux to accept RUN_COMMAND intents from external apps. -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <!-- Needed to launch Termux RUN_COMMAND on Android 11+ package visibility -->
     <queries>
         <package android:name="com.termux" />

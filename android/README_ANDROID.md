@@ -8,7 +8,8 @@ The Android app implementation is in place:
 - Bottom navigation: Chat, Analyzer, Scanner, Termux, Reports, Settings
 - Retrofit + OkHttp + kotlinx.serialization client wired to the FastAPI backend
 - `EncryptedSharedPreferences` for backend URL, backend API key, provider, model, and language
-- Chat: bilingual (EN/SQ) with SSE streaming, persistent local history, and model/provider settings
+- Chat: bilingual (EN/SQ) with SSE streaming, persistent local history, **Stop** to cancel an in-flight stream, and display of the resolved provider/model + quota
+- Settings: loads `/api/v1/config` + `/api/v1/models`, shows which providers have keys on the server, offers provider/model chips (including "Backend default"), and EN/SQ selection
 - Analyzer: static code checks (PHP/Python/JS/HTML/CSS) with findings and recommendations
 - Scanner: authorized, non-intrusive website checks with explicit confirmation checkbox
 - Reports: backend report list, detail view, and share/export

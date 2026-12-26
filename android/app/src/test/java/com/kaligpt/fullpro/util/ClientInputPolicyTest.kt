@@ -81,4 +81,27 @@ class ClientInputPolicyTest {
     fun rejectsMalformedUrl() {
         assertTrue(ClientInputPolicy.normalizeScanUrl("https://exa mple.com").isFailure)
     }
+
+    // ---- Chat settings validation ----
+
+    @Test
+    fun validatesChatLanguage() {
+        assertEquals("en", ClientInputPolicy.normalizeChatLanguage(" EN ").getOrThrow())
+        assertEquals("sq", ClientInputPolicy.normalizeChatLanguage("SQ").getOrThrow())
+        assertTrue(ClientInputPolicy.normalizeChatLanguage("de").isFailure)
+    }
+
+    @Test
+    fun validatesProvider() {
+        assertEquals("openai", ClientInputPolicy.normalizeProvider(" OpenAI ").getOrThrow())
+        assertTrue(ClientInputPolicy.normalizeProvider("evil").isFailure)
+    }
+
+    @Test
+    fun validatesModelAndAllowsBlankForBackendDefault() {
+        assertEquals("", ClientInputPolicy.normalizeModel("  ").getOrThrow())
+        assertEquals("meta-llama/llama-3.1-8b-instruct:free", ClientInputPolicy.normalizeModel(" meta-llama/llama-3.1-8b-instruct:free ").getOrThrow())
+        assertTrue(ClientInputPolicy.normalizeModel("bad\nmodel").isFailure)
+        assertTrue(ClientInputPolicy.normalizeModel("x".repeat(121)).isFailure)
+    }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,13 +39,13 @@ import com.kaligpt.fullpro.data.repo.KaliGptRepository
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.BgSecondary
+import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-
-private val prettyJson = Json { prettyPrint = true; ignoreUnknownKeys = true }
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @Composable
 fun ReportsScreen() {
@@ -55,6 +56,7 @@ fun ReportsScreen() {
     var status by remember { mutableStateOf("Loading...") }
     var busy by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ReportDto?>(null) }
+    var confirmWipe by remember { mutableStateOf(false) }
 
     fun load() {
         busy = true
@@ -64,9 +66,49 @@ fun ReportsScreen() {
             val r = repo.reports(s)
             r.onSuccess {
                 items = it
+                repo.saveCachedReports(it)
                 status = if (it.isEmpty()) "No reports yet." else "${it.size} report(s) loaded. Tap a report for details."
-            }.onFailure { e -> status = "Error: ${e.message}" }
+            }.onFailure { e ->
+                // Offline fallback: show the last successfully fetched list.
+                val cached = repo.loadCachedReports()
+                if (cached.isNotEmpty()) {
+                    items = cached
+                    status = "Offline: showing cached reports. ${e.message}"
+                } else {
+                    status = "Error: ${e.message}"
+                }
+            }
             busy = false
+        }
+    }
+
+    fun deleteOne(id: String) {
+        busy = true
+        scope.launch {
+            val s = repo.loadSettings()
+            repo.deleteReport(s, id)
+                .onSuccess {
+                    items = items.filterNot { it.id == id }
+                    status = "Report deleted."
+                }
+                .onFailure { e -> status = "Delete failed: ${e.message}" }
+            busy = false
+            selected = null
+        }
+    }
+
+    fun wipeAll() {
+        busy = true
+        scope.launch {
+            val s = repo.loadSettings()
+            repo.deleteAllReports(s)
+                .onSuccess { n ->
+                    items = emptyList()
+                    status = "History cleared ($n report(s) deleted)."
+                }
+                .onFailure { e -> status = "Wipe failed: ${e.message}" }
+            busy = false
+            confirmWipe = false
         }
     }
 
@@ -76,8 +118,18 @@ fun ReportsScreen() {
         Text("Reports & History", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
         Text("Scan and analysis reports from backend", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { load() }, enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black)) {
-            Text(if (busy) "Refreshing..." else "Refresh")
+        Row {
+            Button(onClick = { load() }, enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = AccentOrange, contentColor = Color.Black)) {
+                Text(if (busy) "Refreshing..." else "Refresh")
+            }
+            Spacer(Modifier.padding(start = 8.dp))
+            Button(
+                onClick = { confirmWipe = true },
+                enabled = !busy && items.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.Black)
+            ) {
+                Text("Delete all")
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -100,16 +152,7 @@ fun ReportsScreen() {
     }
 
     selected?.let { report ->
-        val payloadText = report.payload?.let { prettyJson.encodeToString(JsonObject.serializer(), it) } ?: "{}"
-        val detailText = buildString {
-            appendLine("ID: ${report.id}")
-            appendLine("Type: ${report.type}")
-            appendLine("Created: ${report.createdAt}")
-            appendLine("Target: ${report.target}")
-            appendLine("Summary: ${report.summary}")
-            appendLine()
-            appendLine(payloadText)
-        }
+        val detailText = formatReportDetail(report)
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text("Report details", color = AccentOrange) },
@@ -121,17 +164,36 @@ fun ReportsScreen() {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (!shareReport(context, detailText)) {
-                        status = "No share/export app is available on this device."
-                        selected = null
+                Row {
+                    TextButton(onClick = {
+                        if (!shareReport(context, detailText)) {
+                            status = "No share/export app is available on this device."
+                            selected = null
+                        }
+                    }) {
+                        Text("Share / Export", color = AccentGreen)
                     }
-                }) {
-                    Text("Share / Export", color = AccentGreen)
+                    TextButton(onClick = { deleteOne(report.id) }) {
+                        Text("Delete", color = Danger)
+                    }
                 }
             },
             dismissButton = {
                 TextButton(onClick = { selected = null }) { Text("Close", color = TextSecondary) }
+            }
+        )
+    }
+
+    if (confirmWipe) {
+        AlertDialog(
+            onDismissRequest = { confirmWipe = false },
+            title = { Text("Delete all reports?", color = AccentOrange) },
+            text = { Text("This permanently removes every scan and analysis report from the backend. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { wipeAll() }) { Text("Delete all", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmWipe = false }) { Text("Cancel", color = TextSecondary) }
             }
         )
     }
@@ -148,4 +210,29 @@ private fun shareReport(context: Context, text: String): Boolean {
     } catch (_: ActivityNotFoundException) {
         false
     }
+}
+
+/** Human-readable report summary: findings with severity/line instead of raw JSON. */
+internal fun formatReportDetail(report: ReportDto): String = buildString {
+    appendLine("ID: ${report.id}")
+    appendLine("Type: ${report.type.uppercase()}")
+    appendLine("Created: ${report.createdAt}")
+    appendLine("Target: ${report.target}")
+    appendLine("Summary: ${report.summary}")
+    val findings = report.payload?.get("findings")
+    if (findings is JsonArray && findings.size > 0) {
+        appendLine()
+        appendLine("Findings:")
+        findings.forEach { f ->
+            if (f is JsonObject) {
+                val sev = (f["severity"] as? JsonPrimitive)?.contentOrNull ?: "info"
+                val line = (f["line"] as? JsonPrimitive)?.contentOrNull
+                val msg = (f["message"] as? JsonPrimitive)?.contentOrNull ?: ""
+                val rule = (f["rule_id"] as? JsonPrimitive)?.contentOrNull ?: ""
+                appendLine(" • [$sev${line?.let { " line $it" } ?: ""}] $msg ($rule)")
+            }
+        }
+    }
+    val score = report.payload?.get("score")
+    if (score is JsonPrimitive) appendLine("Score: ${score.content}")
 }
