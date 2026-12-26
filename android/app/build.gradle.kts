@@ -1,3 +1,5 @@
+import java.util.Base64 as JavaBase64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -38,7 +40,7 @@ android {
             if (ksBase64 != null && ksPass != null) {
                 val ksFile = layout.buildDirectory.file("signing/kaligpt-release.keystore").get().asFile
                 ksFile.parentFile.mkdirs()
-                ksFile.writeBytes(java.util.Base64.getDecoder().decode(ksBase64))
+                ksFile.writeBytes(JavaBase64.getDecoder().decode(ksBase64))
                 signingConfig = signingConfigs.create("release") {
                     storeFile = ksFile
                     storePassword = ksPass
