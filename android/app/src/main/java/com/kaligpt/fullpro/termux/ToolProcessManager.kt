@@ -213,7 +213,9 @@ object ToolProcessManager {
         val tool: String,
         val startedAt: String,
         val state: RunState,
-        val logBytes: Long
+        val logBytes: Long,
+        /** Provenance: "ssh:<alias>" for Tier C runs, "local" otherwise. */
+        val via: String
     )
 
     fun readMeta(runId: String): Map<String, String> {
@@ -273,7 +275,8 @@ object ToolProcessManager {
                     tool = meta["tool"] ?: "unknown",
                     startedAt = startedAt,
                     state = readStatus(id),
-                    logBytes = if (log.exists()) log.length() else 0L
+                    logBytes = if (log.exists()) log.length() else 0L,
+                    via = meta["via"] ?: "local"
                 )
             }
                 .sortedByDescending { it.startedAt.ifBlank { it.id } }

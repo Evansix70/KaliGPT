@@ -404,11 +404,12 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                         is ToolProcessManager.RunState.Stopped -> Danger
                         else -> TextSecondary
                     }
+                    val viaLabel = if (run.via.startsWith("ssh:")) "SSH" else "LOCAL"
                     Card(colors = CardDefaults.cardColors(containerColor = BgTertiary), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
-                            Text("${run.tool} • $stateLabel", style = MaterialTheme.typography.bodyMedium, color = stateColor)
+                            Text("${run.tool} • $stateLabel • $viaLabel", style = MaterialTheme.typography.bodyMedium, color = stateColor)
                             Text(
-                                "id=${run.id}  ${run.startedAt.ifBlank { "time unknown" }}  ${run.logBytes}B",
+                                "id=${run.id}  ${run.startedAt.ifBlank { "time unknown" }}  ${run.logBytes}B  via=${run.via}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

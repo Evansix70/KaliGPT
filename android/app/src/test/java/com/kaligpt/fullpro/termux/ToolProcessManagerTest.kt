@@ -84,10 +84,23 @@ class ToolProcessManagerTest {
         assertTrue(r1.state is ToolProcessManager.RunState.Done)
         // "Starting Nmap\n" is 13 chars + newline = 14 bytes.
         assertEquals(14L, r1.logBytes)
+        // Runs without an explicit via are local (Tier A/B).
+        assertEquals("local", r1.via)
 
         assertTrue(ToolProcessManager.deleteRunFiles("r1"))
         assertEquals(1, ToolProcessManager.listRuns().size)
         assertTrue(ToolProcessManager.readStatus("r1") is ToolProcessManager.RunState.Unknown)
+    }
+
+    @Test
+    fun listRunsShowsSshProvenanceFromMeta() {
+        assertNull(ToolProcessManager.prepareRun("s1", "sqlmap"))
+        // The runner writes via=ssh:<alias> into meta for Tier C runs.
+        File(tempDir, "s1.meta").writeText(
+            File(tempDir, "s1.meta").readText() + "via=ssh:my-lab\n"
+        )
+        val run = ToolProcessManager.listRuns().first { it.id == "s1" }
+        assertEquals("ssh:my-lab", run.via)
     }
 
     @Test
