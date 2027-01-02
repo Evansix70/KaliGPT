@@ -33,7 +33,7 @@ object ToolIntegrationManager {
     /** Per-tool installation state, refreshed on demand. */
     enum class InstallState { INSTALLED, MISSING, UNKNOWN }
 
-    sealed class ToolError(val message: String) {
+    sealed class ToolError(message: String) : Exception(message) {
         class UnknownTool(val id: String) : ToolError("Unknown tool '$id'.")
         class NoLab : ToolError("No active authorized lab. Configure one in Toolkit first.")
         class NoSshLab : ToolError("No active SSH lab. Configure one in Toolkit > SSH Lab.")
