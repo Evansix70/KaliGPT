@@ -190,6 +190,65 @@ object ToolRegistry {
             )
         ),
         ToolSpec(
+            id = "tshark",
+            displayName = "TShark (Wireshark CLI)",
+            category = "Traffic Analysis",
+            tier = ToolTier.A,
+            installCommand = "pkg install tshark",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("tshark"),
+            description = "Read-only pcap analysis: protocol statistics and conversation tables " +
+                "from capture files. Analysis only — no live interface capture.",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("pcap file", "-r", ArgType.PATH, required = true, description = "Pcap file relative to Termux home"),
+                ToolArgSpec("quiet", "-q", ArgType.ENUM, default = "-q", description = "Print statistics only"),
+                ToolArgSpec("statistics", "-z", ArgType.ENUM, description = "io,stat | conv,ip | conv,tcp | endpoints,ip")
+            )
+        ),
+        ToolSpec(
+            id = "dig",
+            displayName = "Dig",
+            category = "DNS Recon",
+            tier = ToolTier.A,
+            installCommand = "pkg install dig",
+            versionCommand = listOf("-v"),
+            dependencies = listOf("dnsutils"),
+            description = "Passive DNS record lookup against public resolvers (A, AAAA, MX, NS, TXT, SOA, CNAME, PTR).",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("domain", "", ArgType.DOMAIN, required = true, description = "Domain to look up (public DNS, passive)"),
+                ToolArgSpec("record type", "", ArgType.ENUM, description = "A | AAAA | MX | NS | TXT | SOA | CNAME | PTR")
+            )
+        ),
+        ToolSpec(
+            id = "whois",
+            displayName = "Whois",
+            category = "OSINT",
+            tier = ToolTier.A,
+            installCommand = "pkg install whois",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("whois"),
+            description = "Public registry lookups: ownership, nameservers, registration data.",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("domain", "", ArgType.DOMAIN, required = true, description = "Domain to look up (public registry data)")
+            )
+        ),
+        ToolSpec(
+            id = "traceroute",
+            displayName = "Traceroute",
+            category = "Network Recon",
+            tier = ToolTier.A,
+            installCommand = "pkg install traceroute",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("traceroute"),
+            description = "Network path discovery to an authorized lab host (UDP probes, no root).",
+            args = listOf(
+                ToolArgSpec("host", "", ArgType.HOST, required = true, description = "Host within lab scope")
+            )
+        ),
+        ToolSpec(
             id = "theHarvester",
             displayName = "theHarvester",
             category = "OSINT",

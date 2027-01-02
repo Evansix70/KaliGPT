@@ -62,6 +62,8 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var wordlist by remember { mutableStateOf("wordlists/common.txt") }
     var nucleiSeverity by remember { mutableStateOf("info,low,medium,high") }
     var msfModule by remember { mutableStateOf("auxiliary/scanner/portscan/tcp") }
+    var tsharkStat by remember { mutableStateOf("io,stat") }
+    var digRecord by remember { mutableStateOf("A") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -185,6 +187,16 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                     put("-m", msfModule)
                     put("-r", target)
                 }
+                "tshark" -> {
+                    put("-r", target)  // target field carries the pcap file path
+                    if (tsharkStat.isNotBlank()) put("-z", tsharkStat)
+                }
+                "dig" -> {
+                    put("positional:domain", target)
+                    if (digRecord.isNotBlank()) put("positional:record type", digRecord)
+                }
+                "whois" -> put("positional:domain", target)
+                "traceroute" -> put("positional:host", target)
                 else -> {
                     val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
                     if (key != null) put(key, target)
@@ -326,6 +338,9 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             "dnsenum" -> "Authorized domain (from your lab, e.g. example.lab)"
             "theHarvester" -> "Domain for OSINT (public sources; no exploitation)"
             "sslscan" -> "Host or host:port (e.g. 10.10.10.5 or 10.10.10.5:443)"
+            "tshark" -> "Pcap file path (relative to Termux home, e.g. captures/lab.pcap)"
+            "dig", "whois" -> "Domain (public passive lookup)"
+            "traceroute" -> "Authorized lab host"
             else -> "Authorized target (host/CIDR from your lab)"
         }
         androidx.compose.material3.OutlinedTextField(
@@ -372,6 +387,26 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 onValueChange = { msfModule = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Module (auxiliary/scanner/... only)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "tshark") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = tsharkStat,
+                onValueChange = { tsharkStat = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Statistics (io,stat | conv,ip | conv,tcp | endpoints,ip)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "dig") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = digRecord,
+                onValueChange = { digRecord = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Record type (A | AAAA | MX | NS | TXT | SOA | CNAME | PTR)") },
                 singleLine = true
             )
         }

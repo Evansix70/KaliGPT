@@ -38,6 +38,10 @@ object ToolPolicy {
     // Metasploit: ONLY auxiliary/scanner modules (recon/verify, no exploitation).
     // Format enforced: auxiliary/scanner/<group>/<name> with [a-z0-9_] parts.
     private val MSF_MODULE_RE = Regex("^auxiliary/scanner/[a-z0-9_]+/[a-z0-9_]+$")
+    // TShark statistics: only the fixed read-only report forms.
+    private val TSHARK_STAT_RE = Regex("^(io,stat|conv,ip|conv,tcp|endpoints,ip)$")
+    // Dig record types: passive public-DNS lookups only.
+    private val DIG_RECORD_RE = Regex("^(A|AAAA|MX|NS|TXT|SOA|CNAME|PTR)$")
 
     fun evaluate(tool: ToolSpec, selections: Map<String, String>): Check {
         // 1. Every provided flag must be known to this tool.
@@ -123,6 +127,8 @@ object ToolPolicy {
         arg.name.equals("source", ignoreCase = true) -> HARVESTER_SOURCE_RE.matches(v)
         arg.name.equals("module", ignoreCase = true) -> MSF_MODULE_RE.matches(v)
         arg.name.equals("severity", ignoreCase = true) -> NUCLEI_SEVERITY_RE.matches(v)
+        arg.name.equals("statistics", ignoreCase = true) -> TSHARK_STAT_RE.matches(v)
+        arg.name.equals("record type", ignoreCase = true) -> DIG_RECORD_RE.matches(v)
         v.startsWith("--") || v.startsWith("-") -> v matches Regex("^[-A-Za-z0-9=._]+$")
         else -> false
     }

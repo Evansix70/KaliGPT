@@ -19,7 +19,7 @@ MAX_TOOL_OUTPUT_CHARS = 10000
 ALLOWED_TOOLS = {
     "nmap", "whatweb", "nikto", "gobuster", "dnsenum", "sslscan",
     "sqlmap", "theHarvester", "whois", "dig",
-    "nuclei", "msfconsole",
+    "nuclei", "msfconsole", "tshark", "traceroute",
 }
 
 
