@@ -64,6 +64,9 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var msfModule by remember { mutableStateOf("auxiliary/scanner/portscan/tcp") }
     var tsharkStat by remember { mutableStateOf("io,stat") }
     var digRecord by remember { mutableStateOf("A") }
+    var hydraService by remember { mutableStateOf("ssh") }
+    var hydraUsers by remember { mutableStateOf("wordlists/users.txt") }
+    var hydraWordlist by remember { mutableStateOf("wordlists/passwords.txt") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -197,6 +200,12 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 }
                 "whois" -> put("positional:domain", target)
                 "traceroute" -> put("positional:host", target)
+                "hydra" -> {
+                    put("positional:host", target)
+                    put("positional:service", hydraService)
+                    put("-P", hydraWordlist)
+                    if (hydraUsers.isNotBlank()) put("-L", hydraUsers)
+                }
                 else -> {
                     val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
                     if (key != null) put(key, target)
@@ -341,6 +350,7 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             "tshark" -> "Pcap file path (relative to Termux home, e.g. captures/lab.pcap)"
             "dig", "whois" -> "Domain (public passive lookup)"
             "traceroute" -> "Authorized lab host"
+            "hydra" -> "Authorized lab host (your own service)"
             else -> "Authorized target (host/CIDR from your lab)"
         }
         androidx.compose.material3.OutlinedTextField(
@@ -407,6 +417,32 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 onValueChange = { digRecord = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Record type (A | AAAA | MX | NS | TXT | SOA | CNAME | PTR)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "hydra") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraService,
+                onValueChange = { hydraService = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Service (ssh | ftp | http-get | http-post | smb)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraUsers,
+                onValueChange = { hydraUsers = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Username file on lab host (optional)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraWordlist,
+                onValueChange = { hydraWordlist = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Password wordlist on lab host (required)") },
                 singleLine = true
             )
         }

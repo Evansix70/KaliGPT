@@ -179,7 +179,11 @@ class ToolPolicyTest {
             "tshark" to mapOf("-r" to "captures/lab.pcap", "-z" to "conv,tcp"),
             "dig" to mapOf("positional:domain" to "lab.local", "positional:record type" to "MX"),
             "whois" to mapOf("positional:domain" to "lab.local"),
-            "traceroute" to mapOf("positional:host" to "10.10.10.5")
+            "traceroute" to mapOf("positional:host" to "10.10.10.5"),
+            "hydra" to mapOf(
+                "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+                "-P" to "wordlists/passwords.txt", "-L" to "wordlists/users.txt"
+            )
         )
         for (spec in ToolRegistry.tools) {
             val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
@@ -226,6 +230,51 @@ class ToolPolicyTest {
         assertFalse(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to "ANY")).allowed)
         // Injection in record type refused.
         assertFalse(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to "A; id")).allowed)
+    }
+
+    @Test
+    fun hydraIsAuditShapedAndLabScoped() {
+        val hydra = ToolRegistry.byId("hydra")!!
+        assertTrue(hydra.requiresLabScope)
+        assertEquals(ToolTier.C, hydra.tier)
+        // Valid audit run: fixed service + wordlist, spec order == CLI order.
+        val ok = ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+            "-P" to "wordlists/passwords.txt", "-L" to "wordlists/users.txt"
+        ))
+        assertTrue(ok.allowed)
+        // argv ends with the two positionals: host then service (hydra CLI form).
+        assertEquals("10.10.10.5", ok.argv[ok.argv.size - 2])
+        assertEquals("ssh", ok.argv.last())
+        // Services outside the fixed list are refused.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "rdp",
+            "-P" to "wordlists/passwords.txt"
+        )).allowed)
+        // Metacharacter injection in service refused.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh; id",
+            "-P" to "wordlists/passwords.txt"
+        )).allowed)
+        // Absolute wordlist paths refused (must stay under lab home).
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+            "-P" to "/etc/passwd"
+        )).allowed)
+        // Wordlist is required.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh"
+        )).allowed)
+    }
+
+    @Test
+    fun hydraPassesThroughUncomposed() {
+        // Spec order is CLI order, so composeToolArgs is a no-op for hydra.
+        val argv = ToolPolicy.evaluate(ToolRegistry.byId("hydra")!!, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ftp",
+            "-P" to "wordlists/passwords.txt"
+        )).argv
+        assertEquals(argv, ToolProcessManager.composeToolArgs("hydra", argv))
     }
 
     @Test

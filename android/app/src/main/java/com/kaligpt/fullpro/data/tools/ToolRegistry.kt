@@ -249,6 +249,27 @@ object ToolRegistry {
             )
         ),
         ToolSpec(
+            id = "hydra",
+            displayName = "Hydra (auth audit)",
+            category = "Auth Audit",
+            tier = ToolTier.C,
+            installCommand = "ssh lab: apt install hydra   (external authorized lab only)",
+            versionCommand = listOf("-h"),
+            dependencies = listOf("external controlled lab (SSH)"),
+            description = "Authentication security audit on YOUR OWN authorized lab services: " +
+                "verifies whether accounts resist weak-password guessing with your wordlist. " +
+                "Fixed protocol list (ssh|ftp|http-get|http-post|smb), files under the lab home.",
+            requiresLabScope = true,
+            // Spec order == hydra CLI order: options first, then host service positionals.
+            args = listOf(
+                ToolArgSpec("user list", "-L", ArgType.PATH, description = "Username file relative to lab home"),
+                ToolArgSpec("wordlist", "-P", ArgType.PATH, required = true, description = "Password wordlist relative to lab home"),
+                ToolArgSpec("audit shortcut", "-e", ArgType.ENUM, default = "nsr", description = "Try null/same/reverse logins"),
+                ToolArgSpec("host", "", ArgType.HOST, required = true, description = "Lab host within scope"),
+                ToolArgSpec("service", "", ArgType.ENUM, required = true, description = "ssh | ftp | http-get | http-post | smb")
+            )
+        ),
+        ToolSpec(
             id = "theHarvester",
             displayName = "theHarvester",
             category = "OSINT",

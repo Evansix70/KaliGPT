@@ -42,6 +42,10 @@ object ToolPolicy {
     private val TSHARK_STAT_RE = Regex("^(io,stat|conv,ip|conv,tcp|endpoints,ip)$")
     // Dig record types: passive public-DNS lookups only.
     private val DIG_RECORD_RE = Regex("^(A|AAAA|MX|NS|TXT|SOA|CNAME|PTR)$")
+    // Hydra audit services: fixed protocol list, nothing else.
+    private val HYDRA_SERVICE_RE = Regex("^(ssh|ftp|http-get|http-post|smb)$")
+    // Hydra audit shortcut: null/same/reverse login probes.
+    private val HYDRA_SHORTCUT_RE = Regex("^nsr$")
 
     fun evaluate(tool: ToolSpec, selections: Map<String, String>): Check {
         // 1. Every provided flag must be known to this tool.
@@ -129,6 +133,8 @@ object ToolPolicy {
         arg.name.equals("severity", ignoreCase = true) -> NUCLEI_SEVERITY_RE.matches(v)
         arg.name.equals("statistics", ignoreCase = true) -> TSHARK_STAT_RE.matches(v)
         arg.name.equals("record type", ignoreCase = true) -> DIG_RECORD_RE.matches(v)
+        arg.name.equals("service", ignoreCase = true) -> HYDRA_SERVICE_RE.matches(v)
+        arg.name.equals("audit shortcut", ignoreCase = true) -> HYDRA_SHORTCUT_RE.matches(v)
         v.startsWith("--") || v.startsWith("-") -> v matches Regex("^[-A-Za-z0-9=._]+$")
         else -> false
     }

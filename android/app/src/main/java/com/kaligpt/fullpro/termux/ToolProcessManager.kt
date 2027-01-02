@@ -153,7 +153,16 @@ object ToolProcessManager {
      * Any other tool passes argv through unchanged.
      */
     internal fun composeToolArgs(toolId: String, argv: List<String>): List<String> {
-        if (toolId != "msfconsole") return argv
+        when (toolId) {
+            "msfconsole" -> return composeMsf(argv)
+            // hydra: the ToolPolicy spec is authored in the exact CLI order
+            // (-L/-P/-e flags, then host+service positionals), so argv passes
+            // through unchanged — no composition needed, no reordering risk.
+            else -> return argv
+        }
+    }
+
+    private fun composeMsf(argv: List<String>): List<String> {
         // Both flags must be present as exact tokens; indexOf returns -1 when
         // absent, and getOrNull(-1 + 1) would wrongly read argv[0] — hence
         // the explicit index checks before use.
@@ -176,6 +185,31 @@ object ToolProcessManager {
 
     /** Liveness check for the runner installation. */
     fun ping(context: Context): Dispatch = dispatch(context, listOf("ping"))
+
+    /**
+     * Install-status probe: dispatches `check <id> <tool>` — the runner runs
+     * the tool's --version through the same gates as a real run and reports
+     * via the status protocol. Callers poll [readStatus] (DONE 0 = installed,
+     * FAILED 127 = missing); the result is asynchronous by nature (Termux
+     * dispatch), so this returns the probe run id on success.
+     */
+    fun checkTool(context: Context, toolId: String): InstallProbeState {
+        val probeId = "chk-" + newRunId()
+        return try {
+            prepareRun(probeId, toolId)?.let { return InstallProbeState.Failed(it) }
+            when (val d = dispatch(context, listOf("check", probeId, toolId))) {
+                is Dispatch.Failed -> InstallProbeState.Failed(d.reason)
+                else -> InstallProbeState.Sent(probeId)
+            }
+        } catch (e: Exception) {
+            InstallProbeState.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    sealed class InstallProbeState {
+        data class Sent(val probeRunId: String) : InstallProbeState()
+        data class Failed(val reason: String) : InstallProbeState()
+    }
 
     private fun dispatch(context: Context, args: List<String>): Dispatch {
         return try {
