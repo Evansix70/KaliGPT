@@ -154,8 +154,16 @@ object ToolProcessManager {
      */
     internal fun composeToolArgs(toolId: String, argv: List<String>): List<String> {
         if (toolId != "msfconsole") return argv
-        val module = argv.getOrNull(argv.indexOf("-m") + 1)
-        val rhosts = argv.getOrNull(argv.indexOf("-r") + 1)
+        // Both flags must be present as exact tokens; indexOf returns -1 when
+        // absent, and getOrNull(-1 + 1) would wrongly read argv[0] — hence
+        // the explicit index checks before use.
+        val mIdx = argv.indexOf("-m")
+        val rIdx = argv.indexOf("-r")
+        if (mIdx < 0 || rIdx < 0) {
+            throw IllegalArgumentException("msfconsole requires -m module and -r rhosts")
+        }
+        val module = argv.getOrNull(mIdx + 1)
+        val rhosts = argv.getOrNull(rIdx + 1)
         if (module.isNullOrBlank() || rhosts.isNullOrBlank()) {
             throw IllegalArgumentException("msfconsole requires -m module and -r rhosts")
         }

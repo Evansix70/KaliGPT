@@ -242,6 +242,16 @@ class ToolPolicyTest {
             assertTrue("missing -r must throw", false)
         } catch (_: IllegalArgumentException) {
         }
+        try {
+            ToolProcessManager.composeToolArgs("msfconsole", listOf("-r", "10.10.10.5"))
+            assertTrue("missing -m must throw", false)
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            ToolProcessManager.composeToolArgs("msfconsole", emptyList())
+            assertTrue("empty argv must throw", false)
+        } catch (_: IllegalArgumentException) {
+        }
     }
 
     @Test
