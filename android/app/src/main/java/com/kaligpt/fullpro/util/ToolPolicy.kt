@@ -33,6 +33,11 @@ object ToolPolicy {
     private val ENUM_DIR_RE = Regex("^(dir|dns|vhost)$")
     // theHarvester data sources accepted by -b (strict allowlist, no shell chars).
     private val HARVESTER_SOURCE_RE = Regex("^(crtsh|bing|google|duckduckgo|certspotter|otx|virustotal)$")
+    // Nuclei severity filter: comma-separated subset of the fixed set.
+    private val NUCLEI_SEVERITY_RE = Regex("^(info|low|medium|high|critical)(,(info|low|medium|high|critical))*$")
+    // Metasploit: ONLY auxiliary/scanner modules (recon/verify, no exploitation).
+    // Format enforced: auxiliary/scanner/<group>/<name> with [a-z0-9_] parts.
+    private val MSF_MODULE_RE = Regex("^auxiliary/scanner/[a-z0-9_]+/[a-z0-9_]+$")
 
     fun evaluate(tool: ToolSpec, selections: Map<String, String>): Check {
         // 1. Every provided flag must be known to this tool.
@@ -116,6 +121,8 @@ object ToolPolicy {
     private fun validateEnum(v: String, arg: com.kaligpt.fullpro.data.tools.ToolArgSpec): Boolean = when {
         arg.name.equals("mode", ignoreCase = true) -> ENUM_DIR_RE.matches(v)
         arg.name.equals("source", ignoreCase = true) -> HARVESTER_SOURCE_RE.matches(v)
+        arg.name.equals("module", ignoreCase = true) -> MSF_MODULE_RE.matches(v)
+        arg.name.equals("severity", ignoreCase = true) -> NUCLEI_SEVERITY_RE.matches(v)
         v.startsWith("--") || v.startsWith("-") -> v matches Regex("^[-A-Za-z0-9=._]+$")
         else -> false
     }

@@ -1,11 +1,18 @@
-# KaliGPT FULL PRO
+# KaliGPT FULL PRO 2.0 — Advanced Security Laboratory
 
-KaliGPT FULL PRO is a real cybersecurity/pentesting platform for authorized labs, with:
+KaliGPT FULL PRO is a real cybersecurity/pentesting platform for authorized labs — not just a chatbot, but a functional security-testing laboratory. With:
 - **Android app** (Kotlin + Jetpack Compose, no Root required)
 - **Python FastAPI backend** (deployable on Render)
 - **AI providers**: OpenAI API + OpenRouter API (default: `openrouter/free`), with cached live model discovery
-- **Real tool execution**: Nmap, WhatWeb, theHarvester (Termux native); Nikto, Gobuster, Dnsenum, SSLScan (proot-distro Kali rootless); SQLMap (external SSH lab, detection-only) — executed through a hardened Termux runner with live output, Start/Stop and AI analysis of the REAL results
+- **Real tool execution — the laboratory**:
+  - **Nmap** — service discovery (Tier A, Termux native)
+  - **Nuclei** — template-based vulnerability checks with severity filtering (Tier B, proot Kali)
+  - **WhatWeb, theHarvester** (Tier A) • **Nikto, Gobuster, Dnsenum, SSLScan** (Tier B)
+  - **SQLMap** — authorized SQL-injection testing, detection-only (Tier C, external SSH lab)
+  - **Metasploit Framework** — auxiliary/scanner modules ONLY on controlled labs (Tier C): the app composes a deterministic `use <module>; set RHOSTS <host>; run; exit` command from structured fields; exploit/payload modules are refused by construction, and the runner rebuilds the command from parsed parts as defense in depth
 - **Authorized-lab enforcement**: every run is gated by a confirmed lab scope (hosts/CIDRs/domains) and a per-tool argv allowlist
+- **Automatic professional analysis & reports**: AI analyzes the REAL tool output with an anti-fabrication contract (findings must cite actual output lines); every run is stored as a `tool_run` report (filterable via `GET /api/v1/reports?type=tool_run`) alongside scan/analyze reports
+- **Tool management from the app**: install commands per tool, runner check, live Process Manager with Start/Stop and SSH/local provenance badges
 - **Termux integration** with explicit user approval; NetHunter Rootless compatible
 - **Bilingual AI chat**: Albanian and English
 - **Defensive tools**: authorized website security checks, code analyzer, AI code review, tool-output analysis, scan history & reports

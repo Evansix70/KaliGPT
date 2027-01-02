@@ -60,6 +60,8 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var targetInput by remember { mutableStateOf("") }
     var portRange by remember { mutableStateOf("1-1000") }
     var wordlist by remember { mutableStateOf("wordlists/common.txt") }
+    var nucleiSeverity by remember { mutableStateOf("info,low,medium,high") }
+    var msfModule by remember { mutableStateOf("auxiliary/scanner/portscan/tcp") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -174,6 +176,14 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                     put("positional:mode", "dir")
                     put("-u", target)
                     if (wordlist.isNotBlank()) put("-w", wordlist)
+                }
+                "nuclei" -> {
+                    put("-u", target)
+                    if (nucleiSeverity.isNotBlank()) put("-severity", nucleiSeverity)
+                }
+                "msfconsole" -> {
+                    put("-m", msfModule)
+                    put("-r", target)
                 }
                 else -> {
                     val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
@@ -342,6 +352,26 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 onValueChange = { wordlist = it },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Wordlist path (relative to Termux home)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "nuclei") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = nucleiSeverity,
+                onValueChange = { nucleiSeverity = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Severity filter (e.g. low,medium,high)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "msfconsole") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = msfModule,
+                onValueChange = { msfModule = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Module (auxiliary/scanner/... only)") },
                 singleLine = true
             )
         }
