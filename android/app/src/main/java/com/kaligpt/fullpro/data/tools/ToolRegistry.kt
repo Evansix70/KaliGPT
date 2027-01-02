@@ -20,7 +20,7 @@ data class ToolArgSpec(
     val description: String
 )
 
-enum class ArgType { HOST, URL, DOMAIN, PORT_RANGE, NUMBER, ENUM, PATH, WORDLIST }
+enum class ArgType { HOST, URL, DOMAIN, PORT_RANGE, NUMBER, ENUM, PATH, WORDLIST, BODY }
 
 data class ToolSpec(
     val id: String,               // runner-visible executable name
@@ -267,6 +267,29 @@ object ToolRegistry {
                 ToolArgSpec("audit shortcut", "-e", ArgType.ENUM, default = "nsr", description = "Try null/same/reverse logins"),
                 ToolArgSpec("host", "", ArgType.HOST, required = true, description = "Lab host within scope"),
                 ToolArgSpec("service", "", ArgType.ENUM, required = true, description = "ssh | ftp | http-get | http-post | smb")
+            )
+        ),
+        ToolSpec(
+            id = "curl",
+            displayName = "HTTP Repeater (Burp workflow)",
+            category = "Web Interception",
+            tier = ToolTier.A,
+            installCommand = "pkg install curl",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("curl"),
+            description = "Burp Suite Repeater-style workflow: craft one HTTP request " +
+                "(fixed method + content type + bounded body) against a lab target and " +
+                "inspect the real response headers and body (curl -i). Full Burp " +
+                "proxy interception lives on the external SSH lab.",
+            requiresLabScope = true,
+            args = listOf(
+                ToolArgSpec("response headers", "-i", ArgType.ENUM, default = "-i", description = "Include response headers"),
+                ToolArgSpec("silent", "-sS", ArgType.ENUM, default = "-sS", description = "Silent mode, show errors"),
+                ToolArgSpec("max time", "--max-time", ArgType.NUMBER, default = "15", description = "Request timeout 1-60s"),
+                ToolArgSpec("method", "-X", ArgType.ENUM, required = true, default = "GET", description = "GET | HEAD | OPTIONS | POST | PUT | PATCH | DELETE"),
+                ToolArgSpec("content type", "-H", ArgType.ENUM, description = "json | form | text | xml"),
+                ToolArgSpec("body", "--data-raw", ArgType.BODY, description = "Request body (bounded, allowlisted chars)"),
+                ToolArgSpec("url", "", ArgType.URL, required = true, description = "Target URL within lab scope")
             )
         ),
         ToolSpec(

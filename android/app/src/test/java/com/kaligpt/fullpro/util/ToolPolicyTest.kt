@@ -183,7 +183,8 @@ class ToolPolicyTest {
             "hydra" to mapOf(
                 "positional:host" to "10.10.10.5", "positional:service" to "ssh",
                 "-P" to "wordlists/passwords.txt", "-L" to "wordlists/users.txt"
-            )
+            ),
+            "curl" to mapOf("-X" to "GET", "positional:url" to "https://lab.local/login")
         )
         for (spec in ToolRegistry.tools) {
             val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
@@ -265,6 +266,41 @@ class ToolPolicyTest {
         assertFalse(ToolPolicy.evaluate(hydra, mapOf(
             "positional:host" to "10.10.10.5", "positional:service" to "ssh"
         )).allowed)
+    }
+
+    @Test
+    fun curlRepeaterIsLabScopedAndStrict() {
+        val curl = ToolRegistry.byId("curl")!!
+        assertTrue(curl.requiresLabScope)
+        assertEquals(ToolTier.A, curl.tier)
+        val ok = ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/login",
+            "-X" to "POST",
+            "--data-raw" to "{\"user\":\"admin\",\"pass\":\"x\"}",
+            "-H" to "json"
+        ))
+        assertTrue(ok.allowed)
+        assertEquals("https://lab.local/login", ok.argv.last())
+        // Composer maps the symbolic content type to a real header.
+        val composed = ToolProcessManager.composeToolArgs("curl", ok.argv)
+        val h = composed.indexOf("-H")
+        assertTrue(h >= 0)
+        assertEquals("Content-Type: application/json", composed[h + 1])
+        // Methods outside the fixed set refused (no TRACE/CONNECT).
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "https://lab.local/", "-X" to "TRACE")).allowed)
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "https://lab.local/", "-X" to "CONNECT")).allowed)
+        // Injection in body refused.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/", "-X" to "POST",
+            "--data-raw" to "{\"user\":\"a\"}; id", "-H" to "json"
+        )).allowed)
+        // Unsupported content type refused.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/", "-X" to "POST",
+            "--data-raw" to "a=1", "-H" to "multipart"
+        )).allowed)
+        // Non-HTTP schemes refused by URL policy.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "file:///etc/passwd")).allowed)
     }
 
     @Test

@@ -67,6 +67,9 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var hydraService by remember { mutableStateOf("ssh") }
     var hydraUsers by remember { mutableStateOf("wordlists/users.txt") }
     var hydraWordlist by remember { mutableStateOf("wordlists/passwords.txt") }
+    var httpMethod by remember { mutableStateOf("GET") }
+    var httpContentType by remember { mutableStateOf("json") }
+    var httpBody by remember { mutableStateOf("") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -205,6 +208,14 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                     put("positional:service", hydraService)
                     put("-P", hydraWordlist)
                     if (hydraUsers.isNotBlank()) put("-L", hydraUsers)
+                }
+                "curl" -> {
+                    put("positional:url", target)
+                    put("-X", httpMethod)
+                    if (httpBody.isNotBlank()) {
+                        put("--data-raw", httpBody)
+                        put("-H", httpContentType)
+                    }
                 }
                 else -> {
                     val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
@@ -351,6 +362,7 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             "dig", "whois" -> "Domain (public passive lookup)"
             "traceroute" -> "Authorized lab host"
             "hydra" -> "Authorized lab host (your own service)"
+            "curl" -> "Target URL (Burp Repeater style, within lab scope)"
             else -> "Authorized target (host/CIDR from your lab)"
         }
         androidx.compose.material3.OutlinedTextField(
@@ -444,6 +456,32 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Password wordlist on lab host (required)") },
                 singleLine = true
+            )
+        }
+        if (toolId == "curl") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpMethod,
+                onValueChange = { httpMethod = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Method (GET | HEAD | OPTIONS | POST | PUT | PATCH | DELETE)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpContentType,
+                onValueChange = { httpContentType = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Content type for body (json | form | text | xml)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpBody,
+                onValueChange = { httpBody = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Request body (optional, bounded allowlisted chars)") },
+                singleLine = false
             )
         }
         Spacer(Modifier.height(8.dp))

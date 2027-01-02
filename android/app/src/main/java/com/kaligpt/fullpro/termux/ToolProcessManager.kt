@@ -155,11 +155,47 @@ object ToolProcessManager {
     internal fun composeToolArgs(toolId: String, argv: List<String>): List<String> {
         when (toolId) {
             "msfconsole" -> return composeMsf(argv)
+            "curl" -> return composeCurl(argv)
             // hydra: the ToolPolicy spec is authored in the exact CLI order
             // (-L/-P/-e flags, then host+service positionals), so argv passes
             // through unchanged — no composition needed, no reordering risk.
             else -> return argv
         }
+    }
+
+    /** Symbolic content-type names -> real HTTP Content-Type header values. */
+    private val CURL_CONTENT_TYPES = mapOf(
+        "json" to "Content-Type: application/json",
+        "form" to "Content-Type: application/x-www-form-urlencoded",
+        "text" to "Content-Type: text/plain",
+        "xml" to "Content-Type: application/xml"
+    )
+
+    /**
+     * curl (HTTP Repeater): ToolPolicy emits `-H <json|form|text|xml>` from
+     * the structured content-type field; here the symbolic name becomes the
+     * real header value `-H "Content-Type: ..."`. Everything else passes
+     * through unchanged. Unknown tokens are refused defensively.
+     */
+    private fun composeCurl(argv: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < argv.size) {
+            val tok = argv[i]
+            if (tok == "-H") {
+                val name = argv.getOrNull(i + 1)
+                    ?: throw IllegalArgumentException("curl -H requires a content type")
+                val header = CURL_CONTENT_TYPES[name]
+                    ?: throw IllegalArgumentException("unsupported content type '$name'")
+                out.add("-H")
+                out.add(header)
+                i += 2
+            } else {
+                out.add(tok)
+                i += 1
+            }
+        }
+        return out
     }
 
     private fun composeMsf(argv: List<String>): List<String> {

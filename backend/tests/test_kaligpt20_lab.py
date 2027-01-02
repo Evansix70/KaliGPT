@@ -56,6 +56,15 @@ def test_validate_accepts_hydra():
     assert "10.10.10.5" in out
 
 
+def test_validate_accepts_curl_http_repeater():
+    tool, target, code, out = tool_analysis.validate_tool_run(
+        "curl", "https://lab.local/login", 0,
+        "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<form>login</form>"
+    )
+    assert tool == "curl"
+    assert "200 OK" in out
+
+
 def test_tools_analyze_accepts_hydra(monkeypatch):
     async def fake_chat(messages, **kw):
         return {"reply": "SSH service resists the tested wordlist; no weak credentials found.", "provider": "openrouter", "model": "openrouter/free"}
