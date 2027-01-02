@@ -157,6 +157,39 @@ object ToolRegistry {
             )
         ),
         ToolSpec(
+            id = "nuclei",
+            displayName = "Nuclei",
+            category = "Vulnerability Check",
+            tier = ToolTier.B,
+            installCommand = "proot-distro login kali -- apt install nuclei   (inside Kali rootless)",
+            versionCommand = listOf("-version"),
+            dependencies = listOf("proot-distro", "kali (rootless)"),
+            description = "Template-based vulnerability scanner (detection only; severity-filtered).",
+            args = listOf(
+                ToolArgSpec("target", "-u", ArgType.URL, required = true, description = "Target URL within lab scope"),
+                ToolArgSpec("silent", "-silent", ArgType.ENUM, default = "-silent", description = "Only results in output"),
+                ToolArgSpec("no color", "-no-color", ArgType.ENUM, default = "-no-color", description = "Plain output"),
+                ToolArgSpec("severity", "-severity", ArgType.ENUM, description = "Filter by severity e.g. info,low,medium,high,critical")
+            )
+        ),
+        ToolSpec(
+            id = "msfconsole",
+            displayName = "Metasploit (controlled lab)",
+            category = "Controlled Lab",
+            tier = ToolTier.C,
+            installCommand = "ssh lab: apt install metasploit-framework   (external controlled lab only)",
+            versionCommand = listOf("-version"),
+            dependencies = listOf("external controlled lab (SSH)"),
+            description = "Metasploit auxiliary/verify modules on an authorized controlled lab. " +
+                "Module and RHOSTS are validated against a strict allowlist; msfconsole runs a " +
+                "composed deterministic command — never free-form input.",
+            requiresLabScope = true,
+            args = listOf(
+                ToolArgSpec("module", "-m", ArgType.ENUM, required = true, description = "auxiliary/scanner module path"),
+                ToolArgSpec("rhosts", "-r", ArgType.HOST, required = true, description = "Lab host or CIDR (RHOSTS)")
+            )
+        ),
+        ToolSpec(
             id = "theHarvester",
             displayName = "theHarvester",
             category = "OSINT",

@@ -141,8 +141,33 @@ object ToolProcessManager {
             tier == ToolTier.B -> args.addAll(listOf("--proot", DEFAULT_PROOT_DISTRO))
         }
         args.add(toolId)
-        args.addAll(argv)
+        args.addAll(composeToolArgs(toolId, argv))
         return args
+    }
+
+    /**
+     * Metasploit is dispatched as a COMPOSED deterministic command:
+     * ToolPolicy emits ["-m", module, "-r", rhosts] from structured fields,
+     * and here it becomes ["-x", "use <module>; set RHOSTS <rhosts>; run; exit"].
+     * The runner re-validates and rebuilds the string from parsed parts.
+     * Any other tool passes argv through unchanged.
+     */
+    internal fun composeToolArgs(toolId: String, argv: List<String>): List<String> {
+        if (toolId != "msfconsole") return argv
+        // Both flags must be present as exact tokens; indexOf returns -1 when
+        // absent, and getOrNull(-1 + 1) would wrongly read argv[0] — hence
+        // the explicit index checks before use.
+        val mIdx = argv.indexOf("-m")
+        val rIdx = argv.indexOf("-r")
+        if (mIdx < 0 || rIdx < 0) {
+            throw IllegalArgumentException("msfconsole requires -m module and -r rhosts")
+        }
+        val module = argv.getOrNull(mIdx + 1)
+        val rhosts = argv.getOrNull(rIdx + 1)
+        if (module.isNullOrBlank() || rhosts.isNullOrBlank()) {
+            throw IllegalArgumentException("msfconsole requires -m module and -r rhosts")
+        }
+        return listOf("-x", "use $module; set RHOSTS $rhosts; run; exit")
     }
 
     /** Dispatch a stop request for [runId] (TERM then KILL inside the runner). */

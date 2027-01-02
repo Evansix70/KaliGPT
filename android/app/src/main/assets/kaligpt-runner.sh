@@ -172,6 +172,8 @@ if [ "${1:-}" = "run" ]; then
 
     # The app-side ToolPolicy already validated argv; this is defense in depth:
     # reject shell wrappers outright so nothing can re-interpret arguments.
+    # msfconsole is special-cased below: it only ever runs a composed -x
+    # command built from validated module/rhosts, never free-form input.
     case "$executable" in
         bash|sh|dash|zsh|env|eval|proot-distro|ssh)
             echo "REFUSED_SHELL_WRAPPER" >&2
@@ -179,6 +181,41 @@ if [ "${1:-}" = "run" ]; then
             exit 126
             ;;
     esac
+
+    # Metasploit: accept ONLY the composed -x form produced by the app
+    # (use auxiliary/scanner/...; set RHOSTS <host>; run; exit). The module
+    # must be auxiliary/scanner/*, RHOSTS a host/CIDR token — anything else
+    # is refused here as defense in depth behind ToolPolicy. The command is
+    # REBUILT from parsed parts, so no metacharacter can survive.
+    if [ "$executable" = "msfconsole" ]; then
+        # Expect exactly: -x "<composed>"
+        if [ "${1:-}" != "-x" ] || [ "$#" -ne 2 ]; then
+            echo "REFUSED_MSF_FORM" >&2
+            write_status "$id" "FAILED" 64
+            exit 64
+        fi
+        msf_x="$2"
+        case "$msf_x" in
+            "use auxiliary/scanner/"*"; set RHOSTS "*"; run; exit") ;;
+            *) echo "REFUSED_MSF_FORM" >&2; write_status "$id" "FAILED" 64; exit 64 ;;
+        esac
+        msf_module="${msf_x#use }"
+        msf_module="${msf_module%; set RHOSTS *; run; exit}"
+        case "$msf_module" in
+            auxiliary/scanner/*/*) ;;
+            *) echo "REFUSED_MSF_MODULE" >&2; write_status "$id" "FAILED" 64; exit 64 ;;
+        esac
+        case "$msf_module" in
+            *[!a-z0-9_/]*) echo "REFUSED_MSF_MODULE" >&2; write_status "$id" "FAILED" 64; exit 64 ;;
+        esac
+        msf_rhosts="${msf_x#use $msf_module; set RHOSTS }"
+        msf_rhosts="${msf_rhosts%; run; exit}"
+        case "$msf_rhosts" in
+            ""|*[!A-Za-z0-9./_-]*) echo "REFUSED_MSF_RHOSTS" >&2; write_status "$id" "FAILED" 64; exit 64 ;;
+        esac
+        # Rebuild from parsed parts — canonical form only.
+        set -- "-x" "use $msf_module; set RHOSTS $msf_rhosts; run; exit"
+    fi
 
     if [ -n "$ssh_host" ]; then
         # Tier C: run on the external lab over ssh. ssh re-parses the remote

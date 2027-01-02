@@ -1,6 +1,8 @@
 package com.kaligpt.fullpro.util
 
 import com.kaligpt.fullpro.data.tools.ToolRegistry
+import com.kaligpt.fullpro.data.tools.ToolTier
+import com.kaligpt.fullpro.termux.ToolProcessManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -171,7 +173,9 @@ class ToolPolicyTest {
             "dnsenum" to mapOf("positional:domain" to "lab.local"),
             "sslscan" to mapOf("positional:target" to "10.10.10.5:443"),
             "sqlmap" to mapOf("--url" to "https://lab.local/page?id=1"),
-            "theHarvester" to mapOf("-d" to "lab.local")
+            "theHarvester" to mapOf("-d" to "lab.local"),
+            "nuclei" to mapOf("-u" to "https://lab.local", "-severity" to "low,medium,high"),
+            "msfconsole" to mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5")
         )
         for (spec in ToolRegistry.tools) {
             val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
@@ -183,5 +187,84 @@ class ToolPolicyTest {
                 check.argv.none { it.contains(Regex("[;|&$`><\\\\\"']")) }
             )
         }
+    }
+
+    @Test
+    fun nucleiSeverityIsStrictlyAllowlisted() {
+        val nuclei = ToolRegistry.byId("nuclei")!!
+        assertTrue(ToolPolicy.evaluate(nuclei, mapOf("-u" to "https://lab.local", "-severity" to "high")).allowed)
+        assertTrue(ToolPolicy.evaluate(nuclei, mapOf("-u" to "https://lab.local", "-severity" to "info,low")).allowed)
+        assertFalse(ToolPolicy.evaluate(nuclei, mapOf("-u" to "https://lab.local", "-severity" to "all")).allowed)
+        assertFalse(ToolPolicy.evaluate(nuclei, mapOf("-u" to "https://lab.local", "-severity" to "high; rm -rf /")).allowed)
+        // Nuclei stays detection-only: no -l custom templates, no -t arbitrary paths.
+        assertFalse(ToolPolicy.evaluate(nuclei, mapOf("-u" to "https://lab.local", "-t" to "/tmp/evil.yaml")).allowed)
+    }
+
+    @Test
+    fun msfModuleIsRestrictedToAuxiliaryScanners() {
+        val msf = ToolRegistry.byId("msfconsole")!!
+        assertTrue(ToolPolicy.evaluate(
+            msf, mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5")
+        ).allowed)
+        // Exploit modules are refused by construction.
+        assertFalse(ToolPolicy.evaluate(
+            msf, mapOf("-m" to "exploit/windows/smb/ms17_010_eternalblue", "-r" to "10.10.10.5")
+        ).allowed)
+        // Payload/encoders are refused too.
+        assertFalse(ToolPolicy.evaluate(
+            msf, mapOf("-m" to "payload/cmd/unix/reverse", "-r" to "10.10.10.5")
+        ).allowed)
+        // Metacharacters in module or rhosts are refused.
+        assertFalse(ToolPolicy.evaluate(
+            msf, mapOf("-m" to "auxiliary/scanner/x; id", "-r" to "10.10.10.5")
+        ).allowed)
+        assertFalse(ToolPolicy.evaluate(
+            msf, mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5; id")
+        ).allowed)
+    }
+
+    @Test
+    fun msfArgsAreComposedToDeterministicXCommand() {
+        // ToolPolicy output -> composed -x form, exactly the runner's contract.
+        val composed = ToolProcessManager.composeToolArgs(
+            "msfconsole",
+            listOf("-m", "auxiliary/scanner/portscan/tcp", "-r", "10.10.10.0/24")
+        )
+        assertEquals(listOf("-x", "use auxiliary/scanner/portscan/tcp; set RHOSTS 10.10.10.0/24; run; exit"), composed)
+        // Non-msf tools pass through unchanged.
+        assertEquals(
+            listOf("-sT", "10.10.10.5"),
+            ToolProcessManager.composeToolArgs("nmap", listOf("-sT", "10.10.10.5"))
+        )
+        // Missing module or rhosts -> exception, never a half-composed command.
+        try {
+            ToolProcessManager.composeToolArgs("msfconsole", listOf("-m", "auxiliary/scanner/portscan/tcp"))
+            assertTrue("missing -r must throw", false)
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            ToolProcessManager.composeToolArgs("msfconsole", listOf("-r", "10.10.10.5"))
+            assertTrue("missing -m must throw", false)
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            ToolProcessManager.composeToolArgs("msfconsole", emptyList())
+            assertTrue("empty argv must throw", false)
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test
+    fun msfTierCDispatchComposesAndIncludesSshAlias() {
+        val argv = ToolPolicy.evaluate(
+            ToolRegistry.byId("msfconsole")!!,
+            mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5")
+        ).argv
+        val args = ToolProcessManager.runnerArgs("r1", "msfconsole", argv, ToolTier.C, "my-lab")
+        assertEquals(
+            listOf("run", "r1", "--ssh", "my-lab", "msfconsole", "-x",
+                   "use auxiliary/scanner/portscan/tcp; set RHOSTS 10.10.10.5; run; exit"),
+            args
+        )
     }
 }
