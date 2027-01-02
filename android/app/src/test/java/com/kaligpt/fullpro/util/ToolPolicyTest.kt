@@ -175,7 +175,16 @@ class ToolPolicyTest {
             "sqlmap" to mapOf("--url" to "https://lab.local/page?id=1"),
             "theHarvester" to mapOf("-d" to "lab.local"),
             "nuclei" to mapOf("-u" to "https://lab.local", "-severity" to "low,medium,high"),
-            "msfconsole" to mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5")
+            "msfconsole" to mapOf("-m" to "auxiliary/scanner/portscan/tcp", "-r" to "10.10.10.5"),
+            "tshark" to mapOf("-r" to "captures/lab.pcap", "-z" to "conv,tcp"),
+            "dig" to mapOf("positional:domain" to "lab.local", "positional:record type" to "MX"),
+            "whois" to mapOf("positional:domain" to "lab.local"),
+            "traceroute" to mapOf("positional:host" to "10.10.10.5"),
+            "hydra" to mapOf(
+                "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+                "-P" to "wordlists/passwords.txt", "-L" to "wordlists/users.txt"
+            ),
+            "curl" to mapOf("-X" to "GET", "positional:url" to "https://lab.local/login")
         )
         for (spec in ToolRegistry.tools) {
             val inputs = selectionsById[spec.id] ?: error("No test selections for ${spec.id}")
@@ -187,6 +196,121 @@ class ToolPolicyTest {
                 check.argv.none { it.contains(Regex("[;|&$`><\\\\\"']")) }
             )
         }
+        // Lab scope: passive tools are exempt; traceroute is lab-scoped.
+        assertTrue(ToolRegistry.byId("tshark")!!.requiresLabScope == false)
+        assertTrue(ToolRegistry.byId("dig")!!.requiresLabScope == false)
+        assertTrue(ToolRegistry.byId("whois")!!.requiresLabScope == false)
+        assertTrue(ToolRegistry.byId("traceroute")!!.requiresLabScope == true)
+    }
+
+    @Test
+    fun tsharkIsReadOnlyPcapAnalysisOnly() {
+        val tshark = ToolRegistry.byId("tshark")!!
+        // Valid statistics forms.
+        assertTrue(ToolPolicy.evaluate(tshark, mapOf("-r" to "captures/lab.pcap", "-z" to "io,stat")).allowed)
+        assertTrue(ToolPolicy.evaluate(tshark, mapOf("-r" to "captures/lab.pcap", "-z" to "conv,ip")).allowed)
+        // Live capture interface (-i) is NOT in the spec: refused.
+        assertFalse(ToolPolicy.evaluate(tshark, mapOf("-r" to "captures/lab.pcap", "-i" to "eth0")).allowed)
+        // Write/capture forms (-w) refused.
+        assertFalse(ToolPolicy.evaluate(tshark, mapOf("-r" to "captures/lab.pcap", "-w" to "/tmp/evil.pcap")).allowed)
+        // Arbitrary -z value refused (injection via statistics name).
+        assertFalse(ToolPolicy.evaluate(tshark, mapOf("-r" to "captures/lab.pcap", "-z" to "io,stat;id")).allowed)
+        // Pcap path must stay under Termux home (no absolute, no traversal).
+        assertFalse(ToolPolicy.evaluate(tshark, mapOf("-r" to "/etc/passwd")).allowed)
+        assertFalse(ToolPolicy.evaluate(tshark, mapOf("-r" to "../escape.pcap")).allowed)
+    }
+
+    @Test
+    fun digRecordTypesAreStrictlyAllowlisted() {
+        val dig = ToolRegistry.byId("dig")!!
+        for (t in listOf("A", "AAAA", "MX", "NS", "TXT", "SOA", "CNAME", "PTR")) {
+            assertTrue(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to t)).allowed)
+        }
+        // AXFR (zone transfer) and ANY are refused: passive lookups only.
+        assertFalse(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to "AXFR")).allowed)
+        assertFalse(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to "ANY")).allowed)
+        // Injection in record type refused.
+        assertFalse(ToolPolicy.evaluate(dig, mapOf("positional:domain" to "lab.local", "positional:record type" to "A; id")).allowed)
+    }
+
+    @Test
+    fun hydraIsAuditShapedAndLabScoped() {
+        val hydra = ToolRegistry.byId("hydra")!!
+        assertTrue(hydra.requiresLabScope)
+        assertEquals(ToolTier.C, hydra.tier)
+        // Valid audit run: fixed service + wordlist, spec order == CLI order.
+        val ok = ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+            "-P" to "wordlists/passwords.txt", "-L" to "wordlists/users.txt"
+        ))
+        assertTrue(ok.allowed)
+        // argv ends with the two positionals: host then service (hydra CLI form).
+        assertEquals("10.10.10.5", ok.argv[ok.argv.size - 2])
+        assertEquals("ssh", ok.argv.last())
+        // Services outside the fixed list are refused.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "rdp",
+            "-P" to "wordlists/passwords.txt"
+        )).allowed)
+        // Metacharacter injection in service refused.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh; id",
+            "-P" to "wordlists/passwords.txt"
+        )).allowed)
+        // Absolute wordlist paths refused (must stay under lab home).
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh",
+            "-P" to "/etc/passwd"
+        )).allowed)
+        // Wordlist is required.
+        assertFalse(ToolPolicy.evaluate(hydra, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ssh"
+        )).allowed)
+    }
+
+    @Test
+    fun curlRepeaterIsLabScopedAndStrict() {
+        val curl = ToolRegistry.byId("curl")!!
+        assertTrue(curl.requiresLabScope)
+        assertEquals(ToolTier.A, curl.tier)
+        val ok = ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/login",
+            "-X" to "POST",
+            "--data-raw" to "{\"user\":\"admin\",\"pass\":\"x\"}",
+            "-H" to "json"
+        ))
+        assertTrue(ok.allowed)
+        assertEquals("https://lab.local/login", ok.argv.last())
+        // Composer maps the symbolic content type to a real header.
+        val composed = ToolProcessManager.composeToolArgs("curl", ok.argv)
+        val h = composed.indexOf("-H")
+        assertTrue(h >= 0)
+        assertEquals("Content-Type: application/json", composed[h + 1])
+        // Methods outside the fixed set refused (no TRACE/CONNECT).
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "https://lab.local/", "-X" to "TRACE")).allowed)
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "https://lab.local/", "-X" to "CONNECT")).allowed)
+        // Injection in body refused.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/", "-X" to "POST",
+            "--data-raw" to "{\"user\":\"a\"}; id", "-H" to "json"
+        )).allowed)
+        // Unsupported content type refused.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf(
+            "positional:url" to "https://lab.local/", "-X" to "POST",
+            "--data-raw" to "a=1", "-H" to "multipart"
+        )).allowed)
+        // Non-HTTP schemes refused by URL policy.
+        assertFalse(ToolPolicy.evaluate(curl, mapOf("positional:url" to "file:///etc/passwd")).allowed)
+    }
+
+    @Test
+    fun hydraPassesThroughUncomposed() {
+        // Spec order is CLI order, so composeToolArgs is a no-op for hydra.
+        val argv = ToolPolicy.evaluate(ToolRegistry.byId("hydra")!!, mapOf(
+            "positional:host" to "10.10.10.5", "positional:service" to "ftp",
+            "-P" to "wordlists/passwords.txt"
+        )).argv
+        assertEquals(argv, ToolProcessManager.composeToolArgs("hydra", argv))
     }
 
     @Test

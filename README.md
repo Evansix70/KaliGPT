@@ -10,6 +10,9 @@ KaliGPT FULL PRO is a real cybersecurity/pentesting platform for authorized labs
   - **WhatWeb, theHarvester** (Tier A) • **Nikto, Gobuster, Dnsenum, SSLScan** (Tier B)
   - **SQLMap** — authorized SQL-injection testing, detection-only (Tier C, external SSH lab)
   - **Metasploit Framework** — auxiliary/scanner modules ONLY on controlled labs (Tier C): the app composes a deterministic `use <module>; set RHOSTS <host>; run; exit` command from structured fields; exploit/payload modules are refused by construction, and the runner rebuilds the command from parsed parts as defense in depth
+  - **Hydra** — authentication-security audit on your own authorized lab services (Tier C, fixed protocol list, user list + wordlist under lab home)
+  - **Diagnostics** — TShark (read-only pcap analysis), Dig (passive DNS), Whois, Traceroute (Tier A)
+  - **HTTP Repeater (Burp-compatible workflow)** — curl-based request/response inspection against a lab target (Tier A): fixed method set, symbolic content type, bounded allowlisted body; full Burp proxy interception stays on the external SSH lab
 - **Authorized-lab enforcement**: every run is gated by a confirmed lab scope (hosts/CIDRs/domains) and a per-tool argv allowlist
 - **Automatic professional analysis & reports**: AI analyzes the REAL tool output with an anti-fabrication contract (findings must cite actual output lines); every run is stored as a `tool_run` report (filterable via `GET /api/v1/reports?type=tool_run`) alongside scan/analyze reports
 - **Tool management from the app**: install commands per tool, runner check, live Process Manager with Start/Stop and SSH/local provenance badges

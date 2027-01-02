@@ -38,6 +38,21 @@ object ToolPolicy {
     // Metasploit: ONLY auxiliary/scanner modules (recon/verify, no exploitation).
     // Format enforced: auxiliary/scanner/<group>/<name> with [a-z0-9_] parts.
     private val MSF_MODULE_RE = Regex("^auxiliary/scanner/[a-z0-9_]+/[a-z0-9_]+$")
+    // TShark statistics: only the fixed read-only report forms.
+    private val TSHARK_STAT_RE = Regex("^(io,stat|conv,ip|conv,tcp|endpoints,ip)$")
+    // Dig record types: passive public-DNS lookups only.
+    private val DIG_RECORD_RE = Regex("^(A|AAAA|MX|NS|TXT|SOA|CNAME|PTR)$")
+    // Hydra audit services: fixed protocol list, nothing else.
+    private val HYDRA_SERVICE_RE = Regex("^(ssh|ftp|http-get|http-post|smb)$")
+    // Hydra audit shortcut: null/same/reverse login probes.
+    private val HYDRA_SHORTCUT_RE = Regex("^nsr$")
+    // HTTP Repeater (curl): fixed method set — no TRACE/CONNECT, no custom verbs.
+    private val HTTP_METHOD_RE = Regex("^(GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$")
+    // HTTP Repeater content type: symbolic names mapped by composeCurl to real headers.
+    private val HTTP_CONTENT_TYPE_RE = Regex("^(json|form|text|xml)$")
+    // Request body: bounded JSON/form-safe character class. Shell metacharacters
+    // (;, |, $, backtick, backslash, quotes) and newlines are impossible.
+    private val HTTP_BODY_RE = Regex("^[A-Za-z0-9._~%+=&?/:,{}\"@()\\[\\] -]{1,1024}$")
 
     fun evaluate(tool: ToolSpec, selections: Map<String, String>): Check {
         // 1. Every provided flag must be known to this tool.
@@ -68,6 +83,7 @@ object ToolPolicy {
                 ArgType.ENUM -> validateEnum(raw, arg)
                 ArgType.PATH -> validateWordlist(raw)
                 ArgType.WORDLIST -> validateWordlist(raw)
+                ArgType.BODY -> HTTP_BODY_RE.matches(raw)
             }
             if (!valid) {
                 return Check(false, emptyList(), "Invalid value for '${arg.name}': '$raw'.")
@@ -114,6 +130,7 @@ object ToolPolicy {
             name.contains("tuning", ignoreCase = true) -> n in 1..9
             name.contains("level", ignoreCase = true) || name.contains("risk", ignoreCase = true) -> n in 1..3
             name.contains("timeout", ignoreCase = true) -> n in 1..60
+            name.contains("max time", ignoreCase = true) -> n in 1..60
             else -> n in 1..100
         }
     }
@@ -123,6 +140,12 @@ object ToolPolicy {
         arg.name.equals("source", ignoreCase = true) -> HARVESTER_SOURCE_RE.matches(v)
         arg.name.equals("module", ignoreCase = true) -> MSF_MODULE_RE.matches(v)
         arg.name.equals("severity", ignoreCase = true) -> NUCLEI_SEVERITY_RE.matches(v)
+        arg.name.equals("statistics", ignoreCase = true) -> TSHARK_STAT_RE.matches(v)
+        arg.name.equals("record type", ignoreCase = true) -> DIG_RECORD_RE.matches(v)
+        arg.name.equals("service", ignoreCase = true) -> HYDRA_SERVICE_RE.matches(v)
+        arg.name.equals("audit shortcut", ignoreCase = true) -> HYDRA_SHORTCUT_RE.matches(v)
+        arg.name.equals("method", ignoreCase = true) -> HTTP_METHOD_RE.matches(v)
+        arg.name.equals("content type", ignoreCase = true) -> HTTP_CONTENT_TYPE_RE.matches(v)
         v.startsWith("--") || v.startsWith("-") -> v matches Regex("^[-A-Za-z0-9=._]+$")
         else -> false
     }

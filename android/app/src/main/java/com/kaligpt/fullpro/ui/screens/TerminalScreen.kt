@@ -62,6 +62,14 @@ fun TerminalScreen(initialToolId: String = "nmap") {
     var wordlist by remember { mutableStateOf("wordlists/common.txt") }
     var nucleiSeverity by remember { mutableStateOf("info,low,medium,high") }
     var msfModule by remember { mutableStateOf("auxiliary/scanner/portscan/tcp") }
+    var tsharkStat by remember { mutableStateOf("io,stat") }
+    var digRecord by remember { mutableStateOf("A") }
+    var hydraService by remember { mutableStateOf("ssh") }
+    var hydraUsers by remember { mutableStateOf("wordlists/users.txt") }
+    var hydraWordlist by remember { mutableStateOf("wordlists/passwords.txt") }
+    var httpMethod by remember { mutableStateOf("GET") }
+    var httpContentType by remember { mutableStateOf("json") }
+    var httpBody by remember { mutableStateOf("") }
     var runId by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Idle. Pick a tool, enter the authorized target, then Start.") }
@@ -184,6 +192,30 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 "msfconsole" -> {
                     put("-m", msfModule)
                     put("-r", target)
+                }
+                "tshark" -> {
+                    put("-r", target)  // target field carries the pcap file path
+                    if (tsharkStat.isNotBlank()) put("-z", tsharkStat)
+                }
+                "dig" -> {
+                    put("positional:domain", target)
+                    if (digRecord.isNotBlank()) put("positional:record type", digRecord)
+                }
+                "whois" -> put("positional:domain", target)
+                "traceroute" -> put("positional:host", target)
+                "hydra" -> {
+                    put("positional:host", target)
+                    put("positional:service", hydraService)
+                    put("-P", hydraWordlist)
+                    if (hydraUsers.isNotBlank()) put("-L", hydraUsers)
+                }
+                "curl" -> {
+                    put("positional:url", target)
+                    put("-X", httpMethod)
+                    if (httpBody.isNotBlank()) {
+                        put("--data-raw", httpBody)
+                        put("-H", httpContentType)
+                    }
                 }
                 else -> {
                     val key = spec.args.firstOrNull { it.flag.isEmpty() }?.let { "positional:${it.name}" }
@@ -326,6 +358,11 @@ fun TerminalScreen(initialToolId: String = "nmap") {
             "dnsenum" -> "Authorized domain (from your lab, e.g. example.lab)"
             "theHarvester" -> "Domain for OSINT (public sources; no exploitation)"
             "sslscan" -> "Host or host:port (e.g. 10.10.10.5 or 10.10.10.5:443)"
+            "tshark" -> "Pcap file path (relative to Termux home, e.g. captures/lab.pcap)"
+            "dig", "whois" -> "Domain (public passive lookup)"
+            "traceroute" -> "Authorized lab host"
+            "hydra" -> "Authorized lab host (your own service)"
+            "curl" -> "Target URL (Burp Repeater style, within lab scope)"
             else -> "Authorized target (host/CIDR from your lab)"
         }
         androidx.compose.material3.OutlinedTextField(
@@ -373,6 +410,78 @@ fun TerminalScreen(initialToolId: String = "nmap") {
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Module (auxiliary/scanner/... only)") },
                 singleLine = true
+            )
+        }
+        if (toolId == "tshark") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = tsharkStat,
+                onValueChange = { tsharkStat = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Statistics (io,stat | conv,ip | conv,tcp | endpoints,ip)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "dig") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = digRecord,
+                onValueChange = { digRecord = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Record type (A | AAAA | MX | NS | TXT | SOA | CNAME | PTR)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "hydra") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraService,
+                onValueChange = { hydraService = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Service (ssh | ftp | http-get | http-post | smb)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraUsers,
+                onValueChange = { hydraUsers = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Username file on lab host (optional)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = hydraWordlist,
+                onValueChange = { hydraWordlist = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Password wordlist on lab host (required)") },
+                singleLine = true
+            )
+        }
+        if (toolId == "curl") {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpMethod,
+                onValueChange = { httpMethod = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Method (GET | HEAD | OPTIONS | POST | PUT | PATCH | DELETE)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpContentType,
+                onValueChange = { httpContentType = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Content type for body (json | form | text | xml)") },
+                singleLine = true
+            )
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = httpBody,
+                onValueChange = { httpBody = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Request body (optional, bounded allowlisted chars)") },
+                singleLine = false
             )
         }
         Spacer(Modifier.height(8.dp))

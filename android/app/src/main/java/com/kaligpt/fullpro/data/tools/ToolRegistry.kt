@@ -20,7 +20,7 @@ data class ToolArgSpec(
     val description: String
 )
 
-enum class ArgType { HOST, URL, DOMAIN, PORT_RANGE, NUMBER, ENUM, PATH, WORDLIST }
+enum class ArgType { HOST, URL, DOMAIN, PORT_RANGE, NUMBER, ENUM, PATH, WORDLIST, BODY }
 
 data class ToolSpec(
     val id: String,               // runner-visible executable name
@@ -187,6 +187,109 @@ object ToolRegistry {
             args = listOf(
                 ToolArgSpec("module", "-m", ArgType.ENUM, required = true, description = "auxiliary/scanner module path"),
                 ToolArgSpec("rhosts", "-r", ArgType.HOST, required = true, description = "Lab host or CIDR (RHOSTS)")
+            )
+        ),
+        ToolSpec(
+            id = "tshark",
+            displayName = "TShark (Wireshark CLI)",
+            category = "Traffic Analysis",
+            tier = ToolTier.A,
+            installCommand = "pkg install tshark",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("tshark"),
+            description = "Read-only pcap analysis: protocol statistics and conversation tables " +
+                "from capture files. Analysis only — no live interface capture.",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("pcap file", "-r", ArgType.PATH, required = true, description = "Pcap file relative to Termux home"),
+                ToolArgSpec("quiet", "-q", ArgType.ENUM, default = "-q", description = "Print statistics only"),
+                ToolArgSpec("statistics", "-z", ArgType.ENUM, description = "io,stat | conv,ip | conv,tcp | endpoints,ip")
+            )
+        ),
+        ToolSpec(
+            id = "dig",
+            displayName = "Dig",
+            category = "DNS Recon",
+            tier = ToolTier.A,
+            installCommand = "pkg install dig",
+            versionCommand = listOf("-v"),
+            dependencies = listOf("dnsutils"),
+            description = "Passive DNS record lookup against public resolvers (A, AAAA, MX, NS, TXT, SOA, CNAME, PTR).",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("domain", "", ArgType.DOMAIN, required = true, description = "Domain to look up (public DNS, passive)"),
+                ToolArgSpec("record type", "", ArgType.ENUM, description = "A | AAAA | MX | NS | TXT | SOA | CNAME | PTR")
+            )
+        ),
+        ToolSpec(
+            id = "whois",
+            displayName = "Whois",
+            category = "OSINT",
+            tier = ToolTier.A,
+            installCommand = "pkg install whois",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("whois"),
+            description = "Public registry lookups: ownership, nameservers, registration data.",
+            requiresLabScope = false,
+            args = listOf(
+                ToolArgSpec("domain", "", ArgType.DOMAIN, required = true, description = "Domain to look up (public registry data)")
+            )
+        ),
+        ToolSpec(
+            id = "traceroute",
+            displayName = "Traceroute",
+            category = "Network Recon",
+            tier = ToolTier.A,
+            installCommand = "pkg install traceroute",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("traceroute"),
+            description = "Network path discovery to an authorized lab host (UDP probes, no root).",
+            args = listOf(
+                ToolArgSpec("host", "", ArgType.HOST, required = true, description = "Host within lab scope")
+            )
+        ),
+        ToolSpec(
+            id = "hydra",
+            displayName = "Hydra (auth audit)",
+            category = "Auth Audit",
+            tier = ToolTier.C,
+            installCommand = "ssh lab: apt install hydra   (external authorized lab only)",
+            versionCommand = listOf("-h"),
+            dependencies = listOf("external controlled lab (SSH)"),
+            description = "Authentication security audit on YOUR OWN authorized lab services: " +
+                "verifies whether accounts resist weak-password guessing with your wordlist. " +
+                "Fixed protocol list (ssh|ftp|http-get|http-post|smb), files under the lab home.",
+            requiresLabScope = true,
+            // Spec order == hydra CLI order: options first, then host service positionals.
+            args = listOf(
+                ToolArgSpec("user list", "-L", ArgType.PATH, description = "Username file relative to lab home"),
+                ToolArgSpec("wordlist", "-P", ArgType.PATH, required = true, description = "Password wordlist relative to lab home"),
+                ToolArgSpec("audit shortcut", "-e", ArgType.ENUM, default = "nsr", description = "Try null/same/reverse logins"),
+                ToolArgSpec("host", "", ArgType.HOST, required = true, description = "Lab host within scope"),
+                ToolArgSpec("service", "", ArgType.ENUM, required = true, description = "ssh | ftp | http-get | http-post | smb")
+            )
+        ),
+        ToolSpec(
+            id = "curl",
+            displayName = "HTTP Repeater (Burp workflow)",
+            category = "Web Interception",
+            tier = ToolTier.A,
+            installCommand = "pkg install curl",
+            versionCommand = listOf("--version"),
+            dependencies = listOf("curl"),
+            description = "Burp Suite Repeater-style workflow: craft one HTTP request " +
+                "(fixed method + content type + bounded body) against a lab target and " +
+                "inspect the real response headers and body (curl -i). Full Burp " +
+                "proxy interception lives on the external SSH lab.",
+            requiresLabScope = true,
+            args = listOf(
+                ToolArgSpec("response headers", "-i", ArgType.ENUM, default = "-i", description = "Include response headers"),
+                ToolArgSpec("silent", "-sS", ArgType.ENUM, default = "-sS", description = "Silent mode, show errors"),
+                ToolArgSpec("max time", "--max-time", ArgType.NUMBER, default = "15", description = "Request timeout 1-60s"),
+                ToolArgSpec("method", "-X", ArgType.ENUM, required = true, default = "GET", description = "GET | HEAD | OPTIONS | POST | PUT | PATCH | DELETE"),
+                ToolArgSpec("content type", "-H", ArgType.ENUM, description = "json | form | text | xml"),
+                ToolArgSpec("body", "--data-raw", ArgType.BODY, description = "Request body (bounded, allowlisted chars)"),
+                ToolArgSpec("url", "", ArgType.URL, required = true, description = "Target URL within lab scope")
             )
         ),
         ToolSpec(

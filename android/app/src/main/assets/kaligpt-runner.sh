@@ -21,6 +21,9 @@
 #                                        execute and record (Tier A native,
 #                                        Tier B inside proot-distro Kali,
 #                                        Tier C on an external SSH lab)
+#   check <id> <tool>                    probe tool presence (--version) for
+#                                        the install-status manager; result
+#                                        lands in <id>.status + <id>.log
 #   stop  <id>                           TERM then KILL the recorded PID
 #   status <id>                          print status line
 #   ping                                 liveness probe (prints PONG)
@@ -92,6 +95,30 @@ write_status() { # <id> <state> [exit_code]
 if [ "${1:-}" = "ping" ]; then
     echo "PONG $(now)"
     exit 0
+fi
+
+# ---- check <id> <tool> -----------------------------------------------------
+# Install-status probe: runs the tool's --version through the SAME dispatch
+# gates as a real run (validated token, proot resolution, status protocol).
+# The app polls <id>.status: DONE 0 -> installed, FAILED 127 -> missing.
+if [ "${1:-}" = "check" ]; then
+    id="${2:?id required}"
+    tool="${3:?tool required}"
+    valid_id "$id" || { echo "REFUSED_INVALID_ID" >&2; exit 64; }
+    valid_token "$tool" || { echo "REFUSED_INVALID_EXECUTABLE" >&2; exit 64; }
+    case "$tool" in
+        bash|sh|dash|zsh|env|eval|proot-distro|ssh|msfconsole)
+            echo "REFUSED_SHELL_WRAPPER" >&2; exit 126 ;;
+    esac
+    # Re-dispatch to ourselves as a version probe run (Tier A semantics).
+    # Use the same interpreter that is running this script: Termux installs
+    # the runner executable, but bash-invoked copies must work identically.
+    self_runner="$0"
+    case "$self_runner" in
+        /*) ;;
+        *) self_runner="$(pwd)/$self_runner" ;;
+    esac
+    exec "${PREFIX}/bin/bash" "$self_runner" run "$id" "$tool" --version
 fi
 
 # ---- status <id> ---------------------------------------------------------

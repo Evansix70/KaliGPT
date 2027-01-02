@@ -36,11 +36,16 @@ import com.kaligpt.fullpro.data.settings.SshLabStore
 import com.kaligpt.fullpro.data.tools.ToolRegistry
 import com.kaligpt.fullpro.data.tools.ToolTier
 import com.kaligpt.fullpro.termux.ToolProcessManager
+import com.kaligpt.fullpro.tools.ToolIntegrationManager
 import com.kaligpt.fullpro.ui.theme.AccentGreen
 import com.kaligpt.fullpro.ui.theme.AccentOrange
 import com.kaligpt.fullpro.ui.theme.BgSecondary
 import com.kaligpt.fullpro.ui.theme.Danger
 import com.kaligpt.fullpro.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Toolkit panel: categorized tools with tier/availability info, plus the
@@ -49,6 +54,7 @@ import com.kaligpt.fullpro.ui.theme.TextSecondary
 @Composable
 fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val labStore = remember { LabConfigStore.get(context) }
     val sshStore = remember { SshLabStore.get(context) }
     var labs by remember { mutableStateOf(labStore.load()) }
@@ -200,7 +206,52 @@ fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
 
         Spacer(Modifier.height(16.dp))
         Text("Tools", style = MaterialTheme.typography.titleLarge, color = AccentOrange)
+        Text(
+            "Tool Integration Manager: install status (probe via runner), dependency requirements, real execution in Terminal.",
+            style = MaterialTheme.typography.bodySmall, color = TextSecondary
+        )
         Spacer(Modifier.height(8.dp))
+
+        // Per-tool install state from ToolIntegrationManager probes.
+        var installStates by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var probing by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+        fun probe(context: android.content.Context, toolId: String) {
+            if (toolId in probing) return
+            probing = probing + toolId
+            val res = ToolIntegrationManager.probeInstall(context, toolId)
+            res.fold(
+                onSuccess = { probeId ->
+                    if (probeId.isBlank()) {
+                        // Tier C: presence == SSH lab configured.
+                        installStates = installStates + (toolId to "ready (SSH lab)")
+                        probing = probing - toolId
+                    } else {
+                        scope.launch {
+                            // Poll the probe run a few times (version probe is fast).
+                            var mapped = "probing…"
+                            repeat(6) {
+                                delay(1000)
+                                val st = withContext(Dispatchers.IO) { ToolProcessManager.readStatus(probeId) }
+                                mapped = when (st) {
+                                    is ToolProcessManager.RunState.Done -> "installed ✓"
+                                    is ToolProcessManager.RunState.Failed -> "not installed"
+                                    else -> "probing…"
+                                }
+                                if (mapped != "probing…") return@repeat
+                            }
+                            installStates = installStates + (toolId to mapped)
+                            probing = probing - toolId
+                            withContext(Dispatchers.IO) { ToolProcessManager.deleteRunFiles(probeId) }
+                        }
+                    }
+                },
+                onFailure = { e ->
+                    installStates = installStates + (toolId to "unavailable: ${e.message}")
+                    probing = probing - toolId
+                }
+            )
+        }
 
         for ((category, tools) in ToolRegistry.byCategory()) {
             Text(category, style = MaterialTheme.typography.titleMedium, color = AccentGreen)
@@ -231,7 +282,21 @@ fun ToolkitScreen(onOpenTerminal: (String) -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
-                        TextButton(onClick = { onOpenTerminal(t.id) }) { Text("Open in Terminal", color = AccentOrange) }
+                        val stateLabel = installStates[t.id] ?: "unknown"
+                        val stateColor = when {
+                            stateLabel.contains("installed ✓") -> AccentGreen
+                            stateLabel.contains("not installed") -> Danger
+                            else -> TextSecondary
+                        }
+                        Text(
+                            "Status: $stateLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = stateColor
+                        )
+                        Row {
+                            TextButton(onClick = { probe(context, t.id) }) { Text("Check install", color = TextSecondary) }
+                            TextButton(onClick = { onOpenTerminal(t.id) }) { Text("Open in Terminal", color = AccentOrange) }
+                        }
                     }
                 }
             }

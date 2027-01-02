@@ -30,6 +30,71 @@ def test_validate_accepts_msfconsole():
     assert "TCP open" in out
 
 
+# ---- F9 diagnostics tools ----
+
+def test_validate_accepts_tshark():
+    tool, target, code, out = tool_analysis.validate_tool_run(
+        "tshark", "captures/lab.pcap", 0, "2 frames, 300 bytes"
+    )
+    assert tool == "tshark"
+
+
+def test_validate_accepts_traceroute():
+    tool, target, code, out = tool_analysis.validate_tool_run(
+        "traceroute", "10.10.10.5", 0, "1 192.168.1.1 1.2 ms"
+    )
+    assert tool == "traceroute"
+    assert "192.168.1.1" in out
+
+
+def test_validate_accepts_hydra():
+    tool, target, code, out = tool_analysis.validate_tool_run(
+        "hydra", "10.10.10.5", 0,
+        "[22][ssh] host: 10.10.10.5   login: admin   password: not-found"
+    )
+    assert tool == "hydra"
+    assert "10.10.10.5" in out
+
+
+def test_validate_accepts_curl_http_repeater():
+    tool, target, code, out = tool_analysis.validate_tool_run(
+        "curl", "https://lab.local/login", 0,
+        "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<form>login</form>"
+    )
+    assert tool == "curl"
+    assert "200 OK" in out
+
+
+def test_tools_analyze_accepts_hydra(monkeypatch):
+    async def fake_chat(messages, **kw):
+        return {"reply": "SSH service resists the tested wordlist; no weak credentials found.", "provider": "openrouter", "model": "openrouter/free"}
+    monkeypatch.setattr("app.routers.tools.chat_completion", fake_chat)
+
+    client = TestClient(create_app())
+    r = client.post(
+        "/api/v1/tools/analyze",
+        json={"tool": "hydra", "target": "10.10.10.5", "exit_code": 0,
+              "output": "[22][ssh] host: 10.10.10.5 login: admin password: (not found)"},
+    )
+    assert r.status_code == 200
+    assert r.json()["report_id"]
+
+
+def test_tools_analyze_accepts_tshark(monkeypatch):
+    async def fake_chat(messages, **kw):
+        return {"reply": "Mostly HTTPS traffic observed.", "provider": "openrouter", "model": "openrouter/free"}
+    monkeypatch.setattr("app.routers.tools.chat_completion", fake_chat)
+
+    client = TestClient(create_app())
+    r = client.post(
+        "/api/v1/tools/analyze",
+        json={"tool": "tshark", "target": "captures/lab.pcap", "exit_code": 0,
+              "output": "TCP Conversations: 10.10.10.5 <-> 10.10.10.9"},
+    )
+    assert r.status_code == 200
+    assert r.json()["report_id"]
+
+
 def test_msf_output_summary_mentions_scanner_context():
     msgs = tool_analysis.tool_analysis_messages(
         "msfconsole", "10.10.10.5", 0, "[*] 10.10.10.5:22 - TCP open"
